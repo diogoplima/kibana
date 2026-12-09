@@ -207,6 +207,7 @@ describe('decisionTreePrepareStepDefinition', () => {
           message: 'turn prompt',
           tree_count: 1,
           turn_kind: 'feedback_reinforcement',
+          causal_confirmed: false,
           skipped: false,
           opened_ids: ['symptom:checkout-latency'],
         },
@@ -316,6 +317,7 @@ describe('decisionTreePrepareStepDefinition', () => {
 
       await expect(run(followUp)).resolves.toMatchObject({
         output: {
+          causal_confirmed: false,
           causal_check: {
             is_feedback: true,
             causal_confirmed: false,
@@ -324,6 +326,20 @@ describe('decisionTreePrepareStepDefinition', () => {
           },
         },
       });
+    });
+
+    // Gap 9: reinforcement reads this flag; only a confirmed cause may promote a tree.
+    it('reports a confirmed cause at the top level for the reinforcement step', async () => {
+      jest.mocked(prepareReinforcementTurn).mockResolvedValue({
+        skipped: false,
+        message: 'turn prompt',
+        treeCount: 1,
+        turnKind: 'feedback_reinforcement',
+        openedTreeIds: [],
+        verdict: { ...verdict, causalConfirmed: true },
+      });
+
+      await expect(run(followUp)).resolves.toMatchObject({ output: { causal_confirmed: true } });
     });
 
     describe('telemetry, structured logs, and background span attributes', () => {

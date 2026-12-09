@@ -58,6 +58,8 @@ export const DECISION_TREE_TOOL_IDS = [
 export interface ReinforcementSessionState {
   registered?: boolean;
   provenance?: WriteProvenance;
+  /** The turn's causal check confirmed a cause, which alone lets it reinforce or promote a tree. */
+  causeConfirmed?: boolean;
   learnings: LearningRecord[];
   appliedWrites: AppliedWriteRecord[];
 }
@@ -80,14 +82,23 @@ class ReinforcementSessionRegistry {
     return existing;
   }
 
-  registerSession(scopedConversationId: string, provenance: WriteProvenance): void {
+  registerSession(
+    scopedConversationId: string,
+    provenance: WriteProvenance,
+    { causeConfirmed = false }: { causeConfirmed?: boolean } = {}
+  ): void {
     const state = this.getOrCreate(scopedConversationId);
     state.registered = true;
     state.provenance = provenance;
+    state.causeConfirmed = causeConfirmed;
   }
 
   getProvenance(scopedConversationId: string): WriteProvenance | undefined {
     return this.sessions.get(scopedConversationId)?.provenance;
+  }
+
+  isCauseConfirmed(scopedConversationId: string): boolean {
+    return this.sessions.get(scopedConversationId)?.causeConfirmed === true;
   }
 
   recordLearning(scopedConversationId: string, record: LearningRecord): void {
@@ -158,6 +169,8 @@ export const createDecisionTreeTools = ({
     reinforcementSessionRegistry.getProvenance(conversationId);
   const onAppliedWrite = (conversationId: string, write: AppliedWriteRecord): void =>
     reinforcementSessionRegistry.recordAppliedWrite(conversationId, write);
+  const isCauseConfirmed = (conversationId: string): boolean =>
+    reinforcementSessionRegistry.isCauseConfirmed(conversationId);
 
   return [
     createRecordSystemLearningTool({
@@ -195,6 +208,7 @@ export const createDecisionTreeTools = ({
       peekLearnings,
       drainLearnings,
       getProvenance,
+      isCauseConfirmed,
       onAppliedWrite,
       logger,
     }),

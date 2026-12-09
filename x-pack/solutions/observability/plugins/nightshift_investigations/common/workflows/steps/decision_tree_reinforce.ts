@@ -23,6 +23,12 @@ export const decisionTreeReinforceStepInputSchema = lazySchema(() =>
     turn_kind: z
       .enum(['initial_investigation', 'feedback_reinforcement'])
       .describe('Turn kind from nightshift.decisionTreePrepare. Picks the tool set.'),
+    causal_confirmed: z
+      .boolean()
+      .optional()
+      .describe(
+        "The causal check's verdict from nightshift.decisionTreePrepare. Only a confirmed cause reinforces or promotes a tree; absent means unconfirmed."
+      ),
     connector_id: z
       .string()
       .max(MAX_KEYWORD_LENGTH)

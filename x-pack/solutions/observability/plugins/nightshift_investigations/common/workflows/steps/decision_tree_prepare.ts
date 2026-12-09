@@ -67,6 +67,12 @@ export const decisionTreePrepareStepOutputSchema = lazySchema(() =>
     turn_kind: z
       .enum(['initial_investigation', 'feedback_reinforcement'])
       .describe('Whether this round seeds the trees or follows up on them.'),
+    causal_confirmed: z
+      .boolean()
+      .optional()
+      .describe(
+        "True only when this follow-up's causal check confirmed a cause. The only signal that may reinforce or promote a tree."
+      ),
     skipped: z.boolean().describe('True when this round is not eligible for reinforcement.'),
     causal_check: z
       .object({

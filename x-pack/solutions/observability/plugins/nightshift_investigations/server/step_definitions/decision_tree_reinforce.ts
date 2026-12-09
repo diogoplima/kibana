@@ -103,6 +103,7 @@ export const decisionTreeReinforceStepDefinition = ({
         round_index: roundIndex,
         message,
         turn_kind: turnKind,
+        causal_confirmed: causalConfirmed,
         connector_id: connectorId,
         tool_calls: toolCalls,
         tool_results: toolResults,
@@ -184,11 +185,15 @@ export const decisionTreeReinforceStepDefinition = ({
       const spaceId = workflowContext.workflow.spaceId;
       const executionId = workflowContext.execution.id;
       const scopedReinforcementConvId = scopeConversationId(spaceId, conversation.id);
-      reinforcementSessionRegistry.registerSession(scopedReinforcementConvId, {
-        conversationId: inputConversationId || undefined,
-        roundId: resolvedRoundId,
-        workflowExecutionId: executionId,
-      });
+      reinforcementSessionRegistry.registerSession(
+        scopedReinforcementConvId,
+        {
+          conversationId: inputConversationId || undefined,
+          roundId: resolvedRoundId,
+          workflowExecutionId: executionId,
+        },
+        { causeConfirmed: causalConfirmed === true }
+      );
 
       // Matches Deductive: an initial investigation only edits files; learnings need a follow-up.
       const configurationOverrides =

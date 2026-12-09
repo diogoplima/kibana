@@ -405,6 +405,7 @@ export const decisionTreePrepareStepDefinition = ({
           message: turn.message,
           tree_count: turn.treeCount,
           turn_kind: turn.turnKind,
+          causal_confirmed: turn.verdict?.causalConfirmed === true,
           skipped: false,
           ...(turn.openedTreeIds.length > 0 ? { opened_ids: turn.openedTreeIds } : {}),
           ...(turn.verdict

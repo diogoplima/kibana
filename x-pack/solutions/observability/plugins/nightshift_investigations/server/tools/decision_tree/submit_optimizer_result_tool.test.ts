@@ -117,6 +117,7 @@ const runSubmit = async ({
   submission,
   edited = true,
   traversals = [],
+  causeConfirmed = true,
 }: {
   store: jest.Mocked<DecisionTreeStore>;
   markdown: string;
@@ -129,12 +130,15 @@ const runSubmit = async ({
   /** When false, the turn submits no file edits, only its traversals. */
   edited?: boolean;
   traversals?: Traversal[];
+  /** Whether the turn's causal check confirmed a cause; the tests of other rules assume it did. */
+  causeConfirmed?: boolean;
 }) => {
   const { session, getSandboxStart } = createSandboxStart(markdown);
   const tool = createSubmitOptimizerResultTool({
     getSandboxStart: getSandboxStart as never,
     getStore: () => store,
     getSpaceId: () => 'default',
+    isCauseConfirmed: () => causeConfirmed,
     logger: loggerMock.create(),
   });
 
@@ -392,6 +396,7 @@ describe('nightshift_submit_optimizer_result', () => {
         getSpaceId: () => 'default',
         getTelemetry: getTelemetry as never,
         getProvenance,
+        isCauseConfirmed: () => true,
         logger: loggerMock.create(),
       });
       return tool.handler(
@@ -1150,6 +1155,73 @@ describe('nightshift_submit_optimizer_result counts', () => {
     expect(store.writePendingVersion).toHaveBeenCalledWith(error.pending);
   });
 
+  // Gap 9: only a cause the turn's causal check confirmed may reinforce or promote a tree.
+  describe('without a confirmed cause', () => {
+    it('does not promote an existing tree for a newly taken edge', async () => {
+      const store = createStore(stored(FULL_TREE));
+
+      await runSubmit({
+        store,
+        markdown: markdownFor(FULL_TREE.replace('-->|yes|', '-->|✅ yes|')),
+        causeConfirmed: false,
+      });
+
+      expect(store.commit).toHaveBeenCalledWith(expect.objectContaining({ reinforced: false }));
+    });
+
+    it('counts the causal path of an edited tree as a visit only', async () => {
+      const store = createStore(stored(CAUSAL_TREE));
+
+      const { result } = await runSubmit({
+        store,
+        markdown: markdownFor(CAUSAL_TREE),
+        traversals: [traversal({ causal_path: MAIN_PATH })],
+        causeConfirmed: false,
+      });
+
+      expect(store.commit).toHaveBeenCalledWith(expect.objectContaining({ reinforced: false }));
+      expect(committedCounts(store, stored(CAUSAL_TREE)).nodes).toContainEqual(
+        expect.objectContaining({ node_id: 'X1', visit_count: 1, reinforced_count: 0 })
+      );
+      expect(JSON.stringify(result)).toContain('this turn has no confirmed cause');
+    });
+
+    it('neither promotes nor reinforces a tree it only traversed', async () => {
+      const store = createStore(stored(CAUSAL_TREE));
+
+      await runSubmit({
+        store,
+        markdown: '',
+        edited: false,
+        traversals: [traversal({ causal_path: MAIN_PATH })],
+        causeConfirmed: false,
+      });
+
+      const [[{ reinforced, update }]] = store.updateCounts.mock.calls;
+      expect(reinforced).toBe(false);
+      const causalTree = parseMermaidDecisionTree(CAUSAL_TREE, TREE_ID);
+      expect(update({ tree: causalTree, counts: countsForTree(causalTree) }).nodes).toContainEqual(
+        expect.objectContaining({ node_id: 'X1', visit_count: 1, reinforced_count: 0 })
+      );
+    });
+
+    it('writes nothing for a traversal that names only a causal path', async () => {
+      const store = createStore(stored(CAUSAL_TREE));
+
+      const { result } = await runSubmit({
+        store,
+        markdown: '',
+        edited: false,
+        traversals: [traversal({ visited_path: [], causal_path: MAIN_PATH })],
+        causeConfirmed: false,
+      });
+
+      expect(store.updateCounts).not.toHaveBeenCalled();
+      expect(store.commit).not.toHaveBeenCalled();
+      expect(JSON.stringify(result)).toContain('this turn has no confirmed cause');
+    });
+  });
+
   describe('a traversal of a tree the agent did not edit', () => {
     it('updates only the head counts', async () => {
       const store = createStore(stored(FULL_TREE));
@@ -1306,6 +1378,7 @@ describe('nightshift_submit_optimizer_result counts', () => {
         getSandboxStart: (() => ({ getSession: () => ({ readFiles }) })) as never,
         getStore: () => store,
         getSpaceId: () => 'default',
+        isCauseConfirmed: () => true,
         logger: loggerMock.create(),
         ...options,
       });

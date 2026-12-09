@@ -298,6 +298,7 @@ export const createSubmitOptimizerResultTool = ({
   drainLearnings,
   getTelemetry,
   getProvenance,
+  isCauseConfirmed,
   onAppliedWrite,
   logger,
 }: {
@@ -313,6 +314,11 @@ export const createSubmitOptimizerResultTool = ({
   /** Binds the write events to the investigator's conversation and round, not the reinforcement one. */
   getTelemetry?: (conversationId?: string, roundId?: string) => DecisionTreeTelemetry;
   getProvenance?: (conversationId: string) => WriteProvenance | undefined;
+  /**
+   * Whether the turn's causal check confirmed a cause. Only then may a causal path or a newly ✅
+   * edge reinforce counts or promote a tree to established; without it they count as visits.
+   */
+  isCauseConfirmed?: (conversationId: string) => boolean;
   onAppliedWrite?: (conversationId: string, write: AppliedWriteRecord) => void;
   logger: Logger;
 }): BuiltinToolDefinition<typeof submitSchema> => {
@@ -386,6 +392,7 @@ export const createSubmitOptimizerResultTool = ({
       const store = getStore(context.esClient.asCurrentUser, context.request);
       const author = getUsername?.(context.request) || 'system';
       const provenance = getProvenance?.(conversationId);
+      const causeConfirmed = isCauseConfirmed?.(conversationId) === true;
       // `rawConversationId` is the throwaway reinforcement conversation; the provenance carries the
       // investigator's ids, which are the ones the event must join back to.
       const telemetry = getTelemetry?.(provenance?.conversationId, provenance?.roundId);
@@ -437,7 +444,8 @@ export const createSubmitOptimizerResultTool = ({
         const slug = symptomSlugFromTreeId(traversal.tree_id);
         return {
           visit: traversal.visited_path.length > 0 && !state.visits.has(slug),
-          reinforce: traversal.causal_path.length > 0 && !state.reinforcements.has(slug),
+          reinforce:
+            causeConfirmed && traversal.causal_path.length > 0 && !state.reinforcements.has(slug),
         };
       };
 
@@ -540,6 +548,7 @@ export const createSubmitOptimizerResultTool = ({
                   traversal,
                   counting,
                   createdThisTurn: createdThisTurn(submission.tree_id),
+                  causeConfirmed,
                   store,
                   author,
                   summary: params.summary,
@@ -557,6 +566,7 @@ export const createSubmitOptimizerResultTool = ({
                 traversal,
                 counting,
                 createdThisTurn: createdThisTurn(submission.tree_id),
+                causeConfirmed,
                 session,
                 store,
                 author,
@@ -572,6 +582,7 @@ export const createSubmitOptimizerResultTool = ({
               traversal,
               counting,
               createdThisTurn: createdThisTurn(submission.tree_id),
+              causeConfirmed,
               session,
               store,
               author,
@@ -593,6 +604,7 @@ export const createSubmitOptimizerResultTool = ({
                 traversal,
                 counting: countingFor(traversal),
                 createdThisTurn: createdThisTurn(traversal.tree_id),
+                causeConfirmed,
                 store,
                 author,
                 summary: params.summary,
@@ -899,6 +911,7 @@ const persistSubmission = async ({
   traversal,
   counting,
   createdThisTurn,
+  causeConfirmed,
   session,
   store,
   author,
@@ -914,6 +927,8 @@ const persistSubmission = async ({
   counting: TraversalCounting;
   /** An earlier attempt of this turn created the tree. */
   createdThisTurn: boolean;
+  /** The turn's causal check confirmed a cause; nothing else reinforces or promotes. */
+  causeConfirmed: boolean;
   session: AuditedSandboxSession;
   store: DecisionTreeStore;
   author: string;
@@ -998,11 +1013,12 @@ const persistSubmission = async ({
   // Dry run against what was read, so bad paths or merges are reported before anything is written.
   updateCounts(existing ? storedCountsOf(existing) : undefined);
 
-  // A traversal names the confirmed causal path outright. Without one, fall back to the old signal
-  // until the turn prompts ask for traversals: a taken edge an existing tree did not have. Only an
-  // existing tree is promoted; a tree created this turn, on this or an earlier attempt, starts
-  // tentative either way.
+  // Only a cause the turn's causal check confirmed reinforces. Then a traversal names the causal
+  // path outright; without one, fall back to the old signal until the turn prompts ask for
+  // traversals: a taken edge an existing tree did not have. Only an existing tree is promoted; a
+  // tree created this turn, on this or an earlier attempt, starts tentative either way.
   const reinforced =
+    causeConfirmed &&
     existing !== undefined &&
     !createdThisTurn &&
     (traversal ? traversal.causal_path.length > 0 : hasNewlyTakenEdges(existing, newTree));
@@ -1017,7 +1033,7 @@ const persistSubmission = async ({
     persistedLearnings: learnings,
     detail: [
       `${newTree.nodes.length} nodes, ${newTree.edges.length} edges`,
-      ...traversalDetail(traversal),
+      ...traversalDetail(traversal, causeConfirmed),
       ...(reinforced && !traversal ? ['causal path marked'] : []),
     ].join(', '),
   };
@@ -1055,11 +1071,17 @@ const persistSubmission = async ({
   return outcome;
 };
 
-const traversalDetail = (traversal: Traversal | undefined): string[] => [
+/** Why a causal path did not reinforce: the turn's causal check confirmed no cause. */
+const UNCONFIRMED_CAUSAL_PATH_DETAIL =
+  'causal path not reinforced: this turn has no confirmed cause';
+
+const traversalDetail = (traversal: Traversal | undefined, causeConfirmed: boolean): string[] => [
   ...(traversal && traversal.visited_path.length > 1
     ? [`${traversal.visited_path.length - 1} edges visited`]
     : []),
-  ...(traversal?.causal_path.length ? ['causal path reinforced'] : []),
+  ...(traversal?.causal_path.length
+    ? [causeConfirmed ? 'causal path reinforced' : UNCONFIRMED_CAUSAL_PATH_DETAIL]
+    : []),
 ];
 
 /** Records a traversal of a tree the agent did not edit: counts only, plus any learnings. */
@@ -1067,6 +1089,7 @@ const persistTraversal = async ({
   traversal,
   counting,
   createdThisTurn,
+  causeConfirmed,
   store,
   author,
   summary,
@@ -1079,6 +1102,8 @@ const persistTraversal = async ({
   counting: TraversalCounting;
   /** An earlier attempt of this turn created the tree, so it is not promoted. */
   createdThisTurn: boolean;
+  /** The turn's causal check confirmed a cause; nothing else reinforces or promotes. */
+  causeConfirmed: boolean;
   store: DecisionTreeStore;
   author: string;
   summary: string;
@@ -1093,7 +1118,10 @@ const persistTraversal = async ({
       tree_id: treeId,
       file_path: '',
       status: 'persisted',
-      detail: 'traversal already recorded this turn',
+      detail:
+        !causeConfirmed && traversal.causal_path.length > 0
+          ? UNCONFIRMED_CAUSAL_PATH_DETAIL
+          : 'traversal already recorded this turn',
     };
   }
   const existing = await store.get(treeId);
@@ -1109,7 +1137,7 @@ const persistTraversal = async ({
   const stored = storedCountsOf(existing);
   assertCausalPathMarked(stored.tree, traversal);
   applyTraversal(stored.tree, stored.counts, traversal, now, counting);
-  const reinforced = !createdThisTurn && traversal.causal_path.length > 0;
+  const reinforced = causeConfirmed && !createdThisTurn && traversal.causal_path.length > 0;
 
   const outcome: SubmissionOutcome = {
     tree_id: treeId,
@@ -1118,7 +1146,7 @@ const persistTraversal = async ({
     countedVisit: counting.visit,
     countedReinforcement: counting.reinforce,
     persistedLearnings: learnings,
-    detail: ['no structural edits', ...traversalDetail(traversal)].join(', '),
+    detail: ['no structural edits', ...traversalDetail(traversal, causeConfirmed)].join(', '),
   };
   const recordApplied = (head: DecisionTreeDetail | undefined, fallbackVersion: number) =>
     onAppliedWrite?.({
