@@ -642,6 +642,17 @@ describe('ORCA CI shard', () => {
       });
     });
 
+    it('needs no knowledge source with NIGHTSHIFT_KNOWLEDGE_FILE', () => {
+      const { status, output } = runHook(existing, {
+        NIGHTSHIFT_KNOWLEDGE: 'decision-trees',
+        NIGHTSHIFT_KNOWLEDGE_FILE: 'data/nightshift-knowledge-snapshots/x.json',
+      });
+      expect(status).toBe(0);
+      expect(output.env).toMatchObject({ NIGHTSHIFT_KNOWLEDGE: 'decision-trees' });
+      expect(output.env).not.toHaveProperty('NIGHTSHIFT_KNOWLEDGE_ES_URL');
+      expect(output.env).not.toHaveProperty('NIGHTSHIFT_KNOWLEDGE_ES_API_KEY');
+    });
+
     it('falls back to the shell knowledge source', () => {
       expect(
         runHook(existing, {

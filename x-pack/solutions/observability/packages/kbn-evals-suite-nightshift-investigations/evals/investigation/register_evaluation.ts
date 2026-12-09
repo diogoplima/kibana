@@ -13,7 +13,11 @@ import type { BoundInferenceClient } from '@kbn/inference-common';
 import type { ToolingLog } from '@kbn/tooling-log';
 import type { ConversationRound } from '@kbn/agent-builder-common';
 import { evaluate } from '../../src/evaluate';
-import { restoreKnowledge, selectedLearning } from '../../src/knowledge/restore_knowledge';
+import {
+  restoreKnowledge,
+  saveKnowledgeSnapshot,
+  selectedLearning,
+} from '../../src/knowledge/restore_knowledge';
 import { loadInvestigationDataset } from './datasets';
 import { getDatasetCustomContext, replaceCustomContext } from './custom_context';
 import {
@@ -342,6 +346,9 @@ export const registerInvestigationEvaluation = ({
               },
             });
           }
+          // Saved before the checks below, so what a learning run learned survives a failed check.
+          const snapshotName = process.env.NIGHTSHIFT_KNOWLEDGE_SNAPSHOT_OUT?.trim();
+          if (snapshotName) await saveKnowledgeSnapshot({ esClient, log, name: snapshotName });
           const [experiment] = experimentResults;
 
           const runs = Object.values(experiment.runs);

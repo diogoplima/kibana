@@ -190,12 +190,17 @@ requested=",${knowledge_input// /},"
 for system in memory wiki decision-trees; do
   [[ "$requested" == *",$system,"* ]] && knowledge+="${knowledge:+,}$system"
 done
+# NIGHTSHIFT_KNOWLEDGE_FILE restores a saved snapshot (the eval reads it), so no source cluster
+# is needed; the connector set still decides what the run investigates.
+knowledge_file="${NIGHTSHIFT_KNOWLEDGE_FILE:-}"
 if [[ -n "$knowledge" ]]; then
   if [[ -z "$connector_set" ]]; then
     echo "nightshift-investigations scout hook: NIGHTSHIFT_KNOWLEDGE requires a connector set," \
       "whose endpoint the knowledge is read from" >&2
     exit 1
   fi
+fi
+if [[ -n "$knowledge" && -z "$knowledge_file" ]]; then
   knowledge_url="$(config_value ".nightshiftKnowledge.\"$connector_set\".url")"
   knowledge_key="$(config_value ".nightshiftKnowledge.\"$connector_set\".apiKey")"
   knowledge_space="$(config_value ".nightshiftKnowledge.\"$connector_set\".spaceId")"
@@ -325,12 +330,12 @@ HOOK_HOST="$host" \
       NIGHTSHIFT_ORCA_ES_PASSWORD: $ENV.HOOK_ORCA_PASSWORD
     } + (if $ENV.HOOK_ORCA_SLICE != "" then {
       NIGHTSHIFT_ORCA_SLICE: $ENV.HOOK_ORCA_SLICE
-    } else {} end) else {} end) + (if $ENV.HOOK_KNOWLEDGE == "" then {} else {
+    } else {} end) else {} end) + (if $ENV.HOOK_KNOWLEDGE == "" then {} else ({
       NIGHTSHIFT_KNOWLEDGE: $ENV.HOOK_KNOWLEDGE,
       NIGHTSHIFT_KNOWLEDGE_ES_URL: $ENV.HOOK_KNOWLEDGE_URL,
       NIGHTSHIFT_KNOWLEDGE_ES_API_KEY: $ENV.HOOK_KNOWLEDGE_KEY,
       NIGHTSHIFT_KNOWLEDGE_SPACE_ID: $ENV.HOOK_KNOWLEDGE_SPACE
-    } end) + (if $ENV.HOOK_LEARNING == "" then {} else {
+    } | with_entries(select(.value != ""))) end) + (if $ENV.HOOK_LEARNING == "" then {} else {
       NIGHTSHIFT_LEARNING: $ENV.HOOK_LEARNING
     } end))
   }'
