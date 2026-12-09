@@ -132,6 +132,31 @@ describe('restoreKnowledge', () => {
     expect(source.close).toHaveBeenCalled();
   });
 
+  // Embeddings are computed on write, so a large restore must not hit the client's 30s default.
+  it('writes in small batches, each allowed minutes', async () => {
+    const esClient = createTarget();
+    const hits = Array.from({ length: 45 }, (_, index) => ({
+      ...memoryHit,
+      _id: `ops:memory_${index}`,
+    }));
+    const source = createSource({ [KNOWLEDGE_INDICES.memory]: hits });
+
+    await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['memory'],
+      env: ENV,
+      createSourceClient: () => source,
+    });
+
+    expect(esClient.bulk.mock.calls.map(([params]) => params.operations?.length)).toEqual([
+      40, 40, 10,
+    ]);
+    for (const [, options] of esClient.bulk.mock.calls) {
+      expect(options).toEqual({ requestTimeout: 5 * 60_000 });
+    }
+  });
+
   it('falls back to the pre-rename cortex index when the wiki index is missing or empty', async () => {
     const esClient = createTarget();
     const source = createSource({ [LEGACY_WIKI_AI_INDEX_DEST]: [legacyCortexHit] }, [

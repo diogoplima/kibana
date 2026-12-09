@@ -13,7 +13,11 @@ import type { BoundInferenceClient } from '@kbn/inference-common';
 import type { ToolingLog } from '@kbn/tooling-log';
 import type { ConversationRound } from '@kbn/agent-builder-common';
 import { evaluate } from '../../src/evaluate';
-import { restoreKnowledge } from '../../src/knowledge/restore_knowledge';
+import {
+  KNOWLEDGE_RESTORE_BUDGET_MS,
+  restoreKnowledge,
+  selectedKnowledge,
+} from '../../src/knowledge/restore_knowledge';
 import { loadInvestigationDataset } from './datasets';
 import { getDatasetCustomContext, replaceCustomContext } from './custom_context';
 import {
@@ -198,7 +202,9 @@ export const registerInvestigationEvaluation = ({
           (orca ? ORCA_REPORT_BUDGET_MS : 0) +
           5 * 60_000 +
           // Minting and checking each ORCA cutoff's key, and putting it on the connector.
-          cutoffs.length * 60_000;
+          cutoffs.length * 60_000 +
+          // Restored knowledge is written before the first example, embeddings and all.
+          (selectedKnowledge().length > 0 ? KNOWLEDGE_RESTORE_BUDGET_MS : 0);
         evaluate.setTimeout(timeoutMs);
         // The custom context and egress rules are the default space's, so a run on an existing
         // stack must leave them as it found them. Snapshot before setup, which adds rules of its own.
