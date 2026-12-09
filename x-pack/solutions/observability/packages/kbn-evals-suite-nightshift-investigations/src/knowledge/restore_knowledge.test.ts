@@ -12,6 +12,7 @@ import {
   LEGACY_WIKI_AI_INDEX_DEST,
   restoreKnowledge,
   selectedKnowledge,
+  selectedLearning,
   toTargetSpace,
 } from './restore_knowledge';
 
@@ -68,6 +69,14 @@ describe('selectedKnowledge', () => {
   });
 });
 
+describe('selectedLearning', () => {
+  it('returns the selection in canonical order and rejects unknown systems', () => {
+    expect(selectedLearning(undefined)).toEqual([]);
+    expect(selectedLearning('decision-trees, memory')).toEqual(['memory', 'decision-trees']);
+    expect(() => selectedLearning('cortex')).toThrow('Unknown NIGHTSHIFT_LEARNING systems: cortex');
+  });
+});
+
 describe('toTargetSpace', () => {
   it('rewrites the id prefix and space_id, keeping every other field', () => {
     expect(toTargetSpace(memoryHit, 'ops', 'default')).toEqual({
@@ -97,10 +106,51 @@ describe('restoreKnowledge', () => {
     const esClient = createTarget();
     const createSourceClient = jest.fn();
     expect(
-      await restoreKnowledge({ esClient, log, systems: [], env: ENV, createSourceClient })
+      await restoreKnowledge({
+        esClient,
+        log,
+        systems: [],
+        learning: [],
+        env: ENV,
+        createSourceClient,
+      })
     ).toEqual({ knowledge: 'none' });
     expect(createSourceClient).not.toHaveBeenCalled();
     expect(esClient.deleteByQuery).not.toHaveBeenCalled();
+  });
+
+  it('clears every system without reading a source when only learning is on', async () => {
+    const esClient = createTarget();
+    const createSourceClient = jest.fn();
+    expect(
+      await restoreKnowledge({
+        esClient,
+        log,
+        systems: [],
+        learning: ['decision-trees'],
+        env: {},
+        createSourceClient,
+      })
+    ).toEqual({ knowledge: 'none', learning: 'decision-trees' });
+    expect(createSourceClient).not.toHaveBeenCalled();
+    expect(esClient.deleteByQuery.mock.calls.map(([params]) => params.index)).toEqual(
+      Object.values(KNOWLEDGE_INDICES)
+    );
+    expect(esClient.bulk).not.toHaveBeenCalled();
+  });
+
+  it('records the learning systems next to restored knowledge', async () => {
+    const esClient = createTarget();
+    const source = createSource({ [KNOWLEDGE_INDICES.memory]: [memoryHit] });
+    const metadata = await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['memory'],
+      learning: ['memory', 'wiki'],
+      env: ENV,
+      createSourceClient: () => source,
+    });
+    expect(metadata).toMatchObject({ knowledge: 'memory', learning: 'memory,wiki' });
   });
 
   it('clears every system in the eval space and writes only the selected ones', async () => {

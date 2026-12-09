@@ -29,18 +29,25 @@ export const LEGACY_WIKI_AI_INDEX_DEST = 'ai-index-idx-nightshift-cortex';
 const SPACE_ID_FIELD = 'attributes.space_id';
 const BULK_CHUNK_SIZE = 100;
 
-/** `NIGHTSHIFT_KNOWLEDGE`, as the scout hook validated and exported it. */
-export const selectedKnowledge = (value = process.env.NIGHTSHIFT_KNOWLEDGE): KnowledgeSystem[] => {
+const parseSystems = (value: string | undefined, variable: string): KnowledgeSystem[] => {
   const requested = new Set((value ?? '').split(',').map((each) => each.trim()));
   requested.delete('');
   const unknown = [...requested].filter((each) => !(each in KNOWLEDGE_INDICES));
   if (unknown.length > 0) {
-    throw new Error(`Unknown NIGHTSHIFT_KNOWLEDGE systems: ${unknown.join(', ')}`);
+    throw new Error(`Unknown ${variable} systems: ${unknown.join(', ')}`);
   }
   return (Object.keys(KNOWLEDGE_INDICES) as KnowledgeSystem[]).filter((each) =>
     requested.has(each)
   );
 };
+
+/** `NIGHTSHIFT_KNOWLEDGE`, as the scout hook validated and exported it. */
+export const selectedKnowledge = (value = process.env.NIGHTSHIFT_KNOWLEDGE): KnowledgeSystem[] =>
+  parseSystems(value, 'NIGHTSHIFT_KNOWLEDGE');
+
+/** `NIGHTSHIFT_LEARNING`, as the scout hook validated and exported it. */
+export const selectedLearning = (value = process.env.NIGHTSHIFT_LEARNING): KnowledgeSystem[] =>
+  parseSystems(value, 'NIGHTSHIFT_LEARNING');
 
 /**
  * Moves a stored document into the eval's space: its id and `attributes.space_id` both name it.
@@ -80,6 +87,23 @@ const isIndexNotFound = (error: unknown): boolean =>
   error !== null &&
   'statusCode' in error &&
   (error as { statusCode?: number }).statusCode === 404;
+
+/**
+ * Deletes every system's documents in the space. A reused Scout stack keeps the previous run's
+ * knowledge, so every system is cleared, not only the selected ones: decision trees run the Wiki
+ * runtime, which must not read an earlier run's pages.
+ */
+const clearKnowledge = async (esClient: Client, spaceId: string): Promise<void> => {
+  for (const index of Object.values(KNOWLEDGE_INDICES)) {
+    await esClient.deleteByQuery({
+      index,
+      query: inSpace(spaceId),
+      refresh: true,
+      conflicts: 'proceed',
+      ignore_unavailable: true,
+    });
+  }
+};
 
 const readSpace = async (source: Client, index: string, spaceId: string) => {
   const hits: Array<{ _id: string; _source: Record<string, unknown> }> = [];
@@ -132,7 +156,9 @@ const writeAll = async (
 
 /**
  * Replaces the eval space's knowledge with the source space's, for every selected system, before
- * the first example runs. Returns what was loaded, for the experiment's metadata.
+ * the first example runs. With learning systems selected and nothing to restore, it only clears
+ * the space, so learning starts from empty indices. Returns what was loaded and which systems
+ * learn, for the experiment's metadata.
  *
  * Known limitation: the dump is the source space's knowledge as it is now. It is not filtered
  * against the cases under test, so it can hold knowledge an earlier investigation of the same case
@@ -142,6 +168,7 @@ export const restoreKnowledge = async ({
   esClient,
   log,
   systems = selectedKnowledge(),
+  learning = selectedLearning(),
   targetSpaceId = 'default',
   env = process.env,
   createSourceClient = (url, apiKey) => new Client({ node: url, auth: { apiKey } }),
@@ -149,11 +176,23 @@ export const restoreKnowledge = async ({
   esClient: Client;
   log: ToolingLog;
   systems?: KnowledgeSystem[];
+  learning?: KnowledgeSystem[];
   targetSpaceId?: string;
   env?: NodeJS.ProcessEnv;
   createSourceClient?: (url: string, apiKey: string) => Client;
 }): Promise<Record<string, string | number>> => {
-  if (systems.length === 0) return { knowledge: 'none' };
+  // Recorded only when set, so runs without learning keep their metadata unchanged.
+  const learningMetadata: Record<string, string> =
+    learning.length > 0 ? { learning: learning.join(',') } : {};
+  if (systems.length === 0) {
+    if (learning.length > 0) {
+      await clearKnowledge(esClient, targetSpaceId);
+      log.info(
+        `Cleared knowledge in space ${targetSpaceId}; ${learning.join(',')} learn from empty`
+      );
+    }
+    return { knowledge: 'none', ...learningMetadata };
+  }
 
   const { NIGHTSHIFT_KNOWLEDGE_ES_URL: url, NIGHTSHIFT_KNOWLEDGE_ES_API_KEY: apiKey } = env;
   const sourceSpaceId = env.NIGHTSHIFT_KNOWLEDGE_SPACE_ID || 'default';
@@ -164,6 +203,7 @@ export const restoreKnowledge = async ({
   }
   const source = createSourceClient(url, apiKey);
   const metadata: Record<string, string | number> = {
+    ...learningMetadata,
     knowledge: systems.join(','),
     knowledge_source: `${new URL(url).host}/${sourceSpaceId}`,
   };
@@ -182,17 +222,7 @@ export const restoreKnowledge = async ({
     await source.close();
   }
 
-  // A reused Scout stack keeps the previous run's knowledge. Clear every system, not only the
-  // selected ones: decision trees run the Wiki runtime, which must not read an earlier run's pages.
-  for (const index of Object.values(KNOWLEDGE_INDICES)) {
-    await esClient.deleteByQuery({
-      index,
-      query: inSpace(targetSpaceId),
-      refresh: true,
-      conflicts: 'proceed',
-      ignore_unavailable: true,
-    });
-  }
+  await clearKnowledge(esClient, targetSpaceId);
   for (const [system, hits] of dumps) {
     await writeAll(
       esClient,

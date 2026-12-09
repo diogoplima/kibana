@@ -13,7 +13,7 @@ import type { BoundInferenceClient } from '@kbn/inference-common';
 import type { ToolingLog } from '@kbn/tooling-log';
 import type { ConversationRound } from '@kbn/agent-builder-common';
 import { evaluate } from '../../src/evaluate';
-import { restoreKnowledge } from '../../src/knowledge/restore_knowledge';
+import { restoreKnowledge, selectedLearning } from '../../src/knowledge/restore_knowledge';
 import { loadInvestigationDataset } from './datasets';
 import { getDatasetCustomContext, replaceCustomContext } from './custom_context';
 import {
@@ -178,7 +178,10 @@ export const registerInvestigationEvaluation = ({
           evaluators: evaluators.length,
         });
         // The evals_nightshift_investigations config set sizes Task Manager for 16 investigations.
-        const concurrency = Math.min(orca ? 8 : 16, requestedConcurrency);
+        // With learning on, examples run one at a time in dataset order, so each can learn from
+        // the ones before it.
+        const concurrency =
+          selectedLearning().length > 0 ? 1 : Math.min(orca ? 8 : 16, requestedConcurrency);
         // ORCA runs one cutoff at a time, so only investigations sharing a cutoff run together.
         const rounds = orca
           ? cutoffs.reduce(

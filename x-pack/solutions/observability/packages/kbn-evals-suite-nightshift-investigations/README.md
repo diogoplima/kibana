@@ -669,6 +669,29 @@ filtered against the cases under test, so it can hold knowledge that an earlier 
 the same case derived, which can give away the reference cause. Read knowledge-on scores with that
 in mind until the copy excludes each case's own investigations.
 
+### Learning switch
+
+`NIGHTSHIFT_LEARNING` lists the systems (`memory`, `wiki`, `decision-trees`) that learn while the
+examples run:
+
+```bash
+NIGHTSHIFT_LEARNING=decision-trees NIGHTSHIFT_DATASETS=orcabench \
+  node scripts/evals start --suite nightshift-investigations --profile dev-vault \
+  --model eis-anthropic-claude-5-5-sonnet --judge eis-openai-gpt-5-4
+```
+
+- The Scout config set turns each listed system on and sets
+  `xpack.nightshift_investigations.learning.enabled=true`, so the post-run optimize hook updates
+  the knowledge after every investigation.
+- Before the first example the eval clears all three knowledge indices in its space, so learning
+  starts from empty. With `NIGHTSHIFT_KNOWLEDGE` also set, it learns on top of the restored
+  knowledge instead, and learning stays on.
+- Examples run one at a time, in dataset order, so each can learn from the ones before it. The
+  next example does not wait for the previous one's optimize hook to finish.
+- It needs sandbox credentials but no knowledge source. It can't be combined with the
+  reinforcement micro-eval, which seeds and reinforces its own trees.
+- Scores record `learning` next to `knowledge`. Changing `NIGHTSHIFT_LEARNING` restarts Scout.
+
 ## Connector probes
 
 `NIGHTSHIFT_DATASETS=connector-probe` asks the hidden **Nightshift Assistant** agent
@@ -1042,6 +1065,7 @@ Follow [`evals/connector_probe/`](evals/connector_probe) for a quick agent call,
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NIGHTSHIFT_DATASETS`            | Comma-separated dataset ids (whitespace trimmed), which can be combined, e.g. `trace-only,wiki-optimize`. `trace-only` selects the file-driven investigations; unset or `all` runs them too, and so does a stored `NIGHTSHIFT_DATASET_NAME` when selection is unset. Without sandbox credentials, unset, `all` and `trace-only` fail before any test runs, even when Scout is reused. `connector-probe` selects the [connector probes](#connector-probes), which unset and `all` never include; neither do the ids of the [Customer-0 stored datasets](#customer-0-stored-datasets). `wiki-optimize` selects the [Wiki optimizer replay](#wiki-optimizer-replay), which unset and `all` never include and which needs no sandbox credentials. `orcabench` selects the isolated ORCA dataset and cannot be combined with other ids; it requires an ORCA-configured Scout server. `reinforcement` selects the [reinforcement micro-eval](#reinforcement-micro-eval) and enables decision trees without turning Wiki on; it needs sandbox credentials, cannot be combined with other ids or with `NIGHTSHIFT_KNOWLEDGE`, and unset and `all` never include it. Unknown ids fail early. |
 | `NIGHTSHIFT_KNOWLEDGE`           | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) to turn on and restore before the first example. Unset turns them all off. See [knowledge switches](#knowledge-switches).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `NIGHTSHIFT_LEARNING`            | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) that learn while the examples run, one at a time, from empty indices unless `NIGHTSHIFT_KNOWLEDGE` restores some. Unset leaves learning as before. See [learning switch](#learning-switch). |
 | `NIGHTSHIFT_PROBE_EXAMPLES_FILE` | Examples file for `connector-probe`; required when it is selected. See [connector probes](#connector-probes).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `NIGHTSHIFT_WIKI_REPLAY_FILE` | Replay file for `wiki-optimize`; the bundled synthetic examples when unset. Same `nightshift/` dataset-file format as the investigation examples, with the round and expectation fields in [Wiki optimizer replay](#wiki-optimizer-replay). |
 | `NIGHTSHIFT_PROBE_TIME_BUDGET_S` | Seconds a probe may take before `within_time_budget` scores 0 (default 30).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

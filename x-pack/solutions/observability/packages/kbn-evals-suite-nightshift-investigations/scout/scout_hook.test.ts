@@ -686,4 +686,37 @@ describe('ORCA CI shard', () => {
       expect(stderr).not.toContain(c0.apiKey);
     });
   });
+
+  describe('learning switch', () => {
+    it('exports nothing for learning when NIGHTSHIFT_LEARNING is unset', () => {
+      expect(runHook(existing).output.env).not.toHaveProperty('NIGHTSHIFT_LEARNING');
+    });
+
+    it('normalizes the selection without needing a knowledge source or connector set', () => {
+      const { env } = runHook(
+        { sandbox: SANDBOX },
+        { NIGHTSHIFT_LEARNING: ' wiki,decision-trees,wiki ' }
+      ).output;
+      expect(env).toMatchObject({ NIGHTSHIFT_LEARNING: 'wiki,decision-trees' });
+      expect(env).not.toHaveProperty('NIGHTSHIFT_KNOWLEDGE');
+    });
+
+    it.each([
+      [
+        { sandbox: SANDBOX },
+        { NIGHTSHIFT_LEARNING: 'cortex' },
+        "unknown NIGHTSHIFT_LEARNING system 'cortex'",
+      ],
+      [{}, { NIGHTSHIFT_LEARNING: 'memory' }, 'requires sandbox credentials'],
+      [
+        { sandbox: SANDBOX },
+        { NIGHTSHIFT_LEARNING: 'decision-trees', NIGHTSHIFT_DATASETS: 'reinforcement' },
+        'run reinforcement without NIGHTSHIFT_LEARNING',
+      ],
+    ])('fails early on an unusable learning selection (%#)', (config, env, message) => {
+      const { status, stderr } = runHook(config, env);
+      expect(status).toBe(1);
+      expect(stderr).toContain(message);
+    });
+  });
 });

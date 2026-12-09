@@ -36,26 +36,38 @@ const withSafeTracing = (tracing: ScoutServerConfig): ScoutServerConfig => {
   };
 };
 
+const systemsIn = (value: string | undefined): Set<string> =>
+  new Set((value ?? '').split(',').filter(Boolean));
+
 /**
- * The suite's knowledge switches: `NIGHTSHIFT_KNOWLEDGE` as validated by its scout hook, plus the
- * decision trees the hook turns on for the reinforcement micro-eval (`NIGHTSHIFT_DECISION_TREES`).
- * Every system is set explicitly, because decision trees default on and do not require Wiki.
- * Restored knowledge freezes learning so every example reads what the eval restored rather than
- * what earlier examples wrote. The reinforcement eval keeps learning on: its live mode waits on the
- * post-run hook that reinforces the trees.
+ * The suite's knowledge switches, as validated by its scout hook: `NIGHTSHIFT_KNOWLEDGE` (systems
+ * restored before the first example), `NIGHTSHIFT_LEARNING` (systems that learn while examples
+ * run), and the decision trees the hook turns on for the reinforcement micro-eval
+ * (`NIGHTSHIFT_DECISION_TREES`). Every system is set explicitly, because decision trees default on
+ * and do not require Wiki. Restored knowledge alone freezes learning so every example reads what
+ * the eval restored rather than what earlier examples wrote. `NIGHTSHIFT_LEARNING` turns learning
+ * on explicitly, also on top of restored knowledge. The reinforcement eval keeps learning on: its
+ * live mode waits on the post-run hook that reinforces the trees.
  */
 const knowledgeArgs = (): string[] => {
-  const selected = new Set((process.env.NIGHTSHIFT_KNOWLEDGE ?? '').split(',').filter(Boolean));
+  const restored = systemsIn(process.env.NIGHTSHIFT_KNOWLEDGE);
+  const learning = systemsIn(process.env.NIGHTSHIFT_LEARNING);
+  const enabled = new Set([...restored, ...learning]);
   const reinforcement = process.env.NIGHTSHIFT_DECISION_TREES === 'true';
+  const learningArgs = (): string[] => {
+    if (learning.size > 0) return ['--xpack.nightshift_investigations.learning.enabled=true'];
+    if (restored.size > 0 && !reinforcement) {
+      return ['--xpack.nightshift_investigations.learning.enabled=false'];
+    }
+    return [];
+  };
   return [
-    `--xpack.nightshift_investigations.wiki.enabled=${selected.has('wiki')}`,
-    `--xpack.nightshift_investigations.memory.enabled=${selected.has('memory')}`,
+    `--xpack.nightshift_investigations.wiki.enabled=${enabled.has('wiki')}`,
+    `--xpack.nightshift_investigations.memory.enabled=${enabled.has('memory')}`,
     `--xpack.nightshift_investigations.decision_trees.enabled=${
-      selected.has('decision-trees') || reinforcement
+      enabled.has('decision-trees') || reinforcement
     }`,
-    ...(selected.size > 0 && !reinforcement
-      ? ['--xpack.nightshift_investigations.learning.enabled=false']
-      : []),
+    ...learningArgs(),
   ];
 };
 

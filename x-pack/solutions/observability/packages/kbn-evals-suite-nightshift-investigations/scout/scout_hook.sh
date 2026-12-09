@@ -215,6 +215,39 @@ if [[ -n "$knowledge" ]]; then
   fi
 fi
 
+# Learning switch: NIGHTSHIFT_LEARNING lists the systems (memory, wiki, decision-trees) that learn
+# while the examples run, starting from empty indices unless NIGHTSHIFT_KNOWLEDGE restores some.
+# It reads no knowledge source, so it needs no connector set; learning runs investigations, so it
+# needs the sandbox. The reinforcement micro-eval seeds and reinforces its own trees.
+learning=''
+learning_input="${NIGHTSHIFT_LEARNING:-}"
+for system in ${learning_input//,/ }; do
+  case "$system" in
+    memory | wiki | decision-trees) ;;
+    *)
+      echo "nightshift-investigations scout hook: unknown NIGHTSHIFT_LEARNING system '$system';" \
+        "use memory, wiki or decision-trees" >&2
+      exit 1
+      ;;
+  esac
+done
+requested_learning=",${learning_input// /},"
+for system in memory wiki decision-trees; do
+  [[ "$requested_learning" == *",$system,"* ]] && learning+="${learning:+,}$system"
+done
+if [[ -n "$learning" ]]; then
+  if [[ -n "$decision_trees" ]]; then
+    echo "nightshift-investigations scout hook: run reinforcement without NIGHTSHIFT_LEARNING;" \
+      "it seeds and reinforces its own decision trees" >&2
+    exit 1
+  fi
+  if [[ -z "$api_key" ]]; then
+    echo "nightshift-investigations scout hook: NIGHTSHIFT_LEARNING runs investigations, so it" \
+      "requires sandbox credentials (sandbox.apiKey or SANDBOX_API_KEY)" >&2
+    exit 1
+  fi
+fi
+
 if [[ -z "$api_key" ]]; then
   partial=()
   for name in host port certificate key ca; do
@@ -265,6 +298,7 @@ HOOK_HOST="$host" \
   HOOK_KNOWLEDGE_SPACE="$knowledge_space" \
   HOOK_KIBANA_CONFIG="$script_dir/kibana.sandbox.yml" \
   HOOK_DECISION_TREES="$decision_trees" \
+  HOOK_LEARNING="$learning" \
   jq -n '{
     env: (({
       SANDBOX_API_HOST: $ENV.HOOK_HOST,
@@ -296,5 +330,7 @@ HOOK_HOST="$host" \
       NIGHTSHIFT_KNOWLEDGE_ES_URL: $ENV.HOOK_KNOWLEDGE_URL,
       NIGHTSHIFT_KNOWLEDGE_ES_API_KEY: $ENV.HOOK_KNOWLEDGE_KEY,
       NIGHTSHIFT_KNOWLEDGE_SPACE_ID: $ENV.HOOK_KNOWLEDGE_SPACE
+    } end) + (if $ENV.HOOK_LEARNING == "" then {} else {
+      NIGHTSHIFT_LEARNING: $ENV.HOOK_LEARNING
     } end))
   }'

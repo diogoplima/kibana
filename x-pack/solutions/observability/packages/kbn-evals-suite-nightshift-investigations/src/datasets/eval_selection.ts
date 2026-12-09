@@ -107,6 +107,11 @@ export const resolveEvalSelection = (
       'Run reinforcement without NIGHTSHIFT_KNOWLEDGE; it seeds its own decision trees and never restores knowledge'
     );
   }
+  if (reinforcementSelected && env.NIGHTSHIFT_LEARNING?.trim()) {
+    throw new Error(
+      'Run reinforcement without NIGHTSHIFT_LEARNING; it seeds and reinforces its own decision trees'
+    );
+  }
   // The CI reinforcement shard runs on its own Scout server, which its scout hook starts with
   // decision trees on.
   if (env.EVAL_SHARD_ID === REINFORCEMENT_DATASET_ID) {

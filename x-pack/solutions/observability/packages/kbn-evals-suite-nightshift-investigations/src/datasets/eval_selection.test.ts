@@ -238,6 +238,15 @@ describe('reinforcement selection', () => {
     }
   );
 
+  it.each([{ NIGHTSHIFT_DATASETS: 'reinforcement' }, { EVAL_SHARD_ID: 'reinforcement' }])(
+    'rejects the learning switch alongside reinforcement (%o)',
+    (selection) => {
+      expect(() =>
+        resolveEvalSelection({ ...selection, ...WITH_SANDBOX, NIGHTSHIFT_LEARNING: 'wiki' })
+      ).toThrow('Run reinforcement without NIGHTSHIFT_LEARNING');
+    }
+  );
+
   it.each([undefined, 'all'])('never selects reinforcement for %s', (datasets) => {
     expect(
       resolveEvalSelection({
