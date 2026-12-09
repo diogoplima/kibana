@@ -686,8 +686,11 @@ NIGHTSHIFT_LEARNING=decision-trees NIGHTSHIFT_DATASETS=orcabench \
 - Before the first example the eval clears all three knowledge indices in its space, so learning
   starts from empty. With `NIGHTSHIFT_KNOWLEDGE` also set, it learns on top of the restored
   knowledge instead, and learning stays on.
-- Examples run one at a time, in dataset order, so each can learn from the ones before it. The
-  next example does not wait for the previous one's optimize hook to finish.
+- Examples run one at a time, in dataset order, so each can learn from the ones before it. After
+  each investigation the eval waits for the agent-optimize run its post-execution hook started
+  (Wiki, Semantic Memory, decision-tree reinforcement) to end, so the next example reads what this
+  one learned. The log says how each ended (`Learning: optimize run … completed`); a missing or
+  failed run is logged, not fatal. The run's time limit grows by that wait for every example.
 - It needs sandbox credentials but no knowledge source. It can't be combined with the
   reinforcement micro-eval, which seeds and reinforces its own trees.
 - Scores record `learning` next to `knowledge`. Changing `NIGHTSHIFT_LEARNING` restarts Scout.

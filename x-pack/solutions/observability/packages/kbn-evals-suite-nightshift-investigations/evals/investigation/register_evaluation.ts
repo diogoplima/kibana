@@ -49,6 +49,8 @@ import {
 } from './orca_cutoff';
 import { createOrcaCutoffGate } from './orca_cutoff_gate';
 import { createInOrderGate } from './orca_case_ids';
+import { waitForLearning } from './learning_wait';
+import { OPTIMIZE_WAIT_BUDGET_MS } from '../reinforcement/task';
 import { saveOrcaConnector } from './orca_connector';
 import {
   assertExecutionSuccessRate,
@@ -182,10 +184,10 @@ export const registerInvestigationEvaluation = ({
           evaluators: evaluators.length,
         });
         // The evals_nightshift_investigations config set sizes Task Manager for 16 investigations.
-        // With learning on, examples run one at a time in dataset order, so each can learn from
-        // the ones before it.
-        const concurrency =
-          selectedLearning().length > 0 ? 1 : Math.min(orca ? 8 : 16, requestedConcurrency);
+        // With learning on, examples run one at a time, and each waits for its optimize run, so the
+        // next one reads what it learned.
+        const learning = selectedLearning().length > 0;
+        const concurrency = learning ? 1 : Math.min(orca ? 8 : 16, requestedConcurrency);
         // ORCA runs one cutoff at a time, so only investigations sharing a cutoff run together.
         const rounds = orca
           ? cutoffs.reduce(
@@ -200,7 +202,11 @@ export const registerInvestigationEvaluation = ({
             )
           : Math.ceil((selectedExamples.length * repetitions) / concurrency);
         const timeoutMs =
-          rounds * (INVESTIGATION_TIMEOUT_MS + (orca ? ORCA_SETTLE_MS : 0) + 2 * 60_000) +
+          rounds *
+            (INVESTIGATION_TIMEOUT_MS +
+              (orca ? ORCA_SETTLE_MS : 0) +
+              (learning ? OPTIMIZE_WAIT_BUDGET_MS : 0) +
+              2 * 60_000) +
           // A report.md is written after its cutoff's turn, so only the last one adds to the run.
           (orca ? ORCA_REPORT_BUDGET_MS : 0) +
           5 * 60_000 +
@@ -302,6 +308,7 @@ export const registerInvestigationEvaluation = ({
                     (started) =>
                       inCutoff(getOrcaCutoff(example), async () => {
                         started();
+                        const startedAtMs = Date.now();
                         const output = await runInvestigation(fetch, example, connector);
                         const { investigation_id: investigationId, case_id: caseId } = output;
                         // The next cutoff's key must not reach an investigation that outlived its poll.
@@ -315,6 +322,7 @@ export const registerInvestigationEvaluation = ({
                             } minutes after its timeout, so no other cutoff's key can be put in place`
                           );
                         }
+                        if (learning) await waitForLearning({ fetch, output, startedAtMs, log });
                         return output;
                       })
                     // The report reads only what the investigation recorded, so the next cutoff
@@ -326,7 +334,12 @@ export const registerInvestigationEvaluation = ({
             await saveConnectorSetOnInvestigator(fetch, { withoutConnectors: bundledSynthetic });
             experimentResults = await runExperiment({
               runConcurrency: concurrency,
-              task: (example) => runInvestigation(fetch, prepareExample(example), connector),
+              task: async (example) => {
+                const startedAtMs = Date.now();
+                const output = await runInvestigation(fetch, prepareExample(example), connector);
+                if (learning) await waitForLearning({ fetch, output, startedAtMs, log });
+                return output;
+              },
             });
           }
           const [experiment] = experimentResults;

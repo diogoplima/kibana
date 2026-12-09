@@ -48,6 +48,8 @@ export const CUSTOMER0_REINFORCEMENT_TIMEOUT_MS = 45 * 60_000;
 const MAX_WAIT_MS = 20 * 60_000;
 /** How long to wait for the post-execution execution to be searchable after the investigation. */
 const EXECUTION_LOOKUP_MS = 30_000;
+/** The longest `findOptimizeExecution` can take: finding the execution, then waiting for it. */
+export const OPTIMIZE_WAIT_BUDGET_MS = EXECUTION_LOOKUP_MS + MAX_WAIT_MS;
 const POLL_INTERVAL_MS = 5_000;
 /** How long a cancelled replay may take to stop before its trees are restored anyway. */
 const CANCEL_WAIT_MS = 60_000;
@@ -820,9 +822,9 @@ const listOptimizeExecutionIds = async (
 
 /**
  * The investigation's after-execution hook already runs this workflow and waits for it.
- * Match that execution instead of starting another one.
+ * Match that execution instead of starting another one, and wait until it ends.
  */
-const findOptimizeExecution = async (
+export const findOptimizeExecution = async (
   fetch: HttpHandler,
   conversationId: string,
   startedAtMs: number
