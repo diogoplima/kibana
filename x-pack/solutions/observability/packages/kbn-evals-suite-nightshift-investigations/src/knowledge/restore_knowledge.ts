@@ -42,7 +42,17 @@ export interface KnowledgeSnapshot {
 export const LEGACY_WIKI_AI_INDEX_DEST = 'ai-index-idx-nightshift-cortex';
 
 const SPACE_ID_FIELD = 'attributes.space_id';
-const BULK_CHUNK_SIZE = 100;
+// Each document gets its embeddings computed on write, so a batch can take a while: keep batches
+// small and give each request minutes rather than the client's default 30s.
+const BULK_CHUNK_SIZE = 20;
+const BULK_REQUEST_TIMEOUT_MS = 5 * 60_000;
+/** How often the restore reports progress, in batches. */
+const PROGRESS_EVERY_CHUNKS = 10;
+/**
+ * Time a run allows for restoring knowledge, on top of its examples. Customer-0's ~4,000 documents
+ * take tens of minutes, since each one's embeddings are computed on write.
+ */
+export const KNOWLEDGE_RESTORE_BUDGET_MS = 60 * 60_000;
 
 const parseSystems = (value: string | undefined, variable: string): KnowledgeSystem[] => {
   const requested = new Set((value ?? '').split(',').map((each) => each.trim()));
@@ -149,20 +159,37 @@ const readSystem = async (source: Client, system: KnowledgeSystem, spaceId: stri
 const writeAll = async (
   esClient: Client,
   index: string,
-  docs: Array<{ id: string; source: Record<string, unknown> }>
+  docs: Array<{ id: string; source: Record<string, unknown> }>,
+  log?: Pick<ToolingLog, 'info'>
 ) => {
+  const startedAt = Date.now();
   for (let start = 0; start < docs.length; start += BULK_CHUNK_SIZE) {
     const chunk = docs.slice(start, start + BULK_CHUNK_SIZE);
-    const response = await esClient.bulk({
-      operations: chunk.flatMap(({ id, source }) => [
-        { index: { _index: index, _id: id } },
-        source,
-      ]),
-    });
+    const response = await esClient.bulk(
+      {
+        operations: chunk.flatMap(({ id, source }) => [
+          { index: { _index: index, _id: id } },
+          source,
+        ]),
+      },
+      { requestTimeout: BULK_REQUEST_TIMEOUT_MS }
+    );
     const failed = response.items.find((item) => item.index?.error);
     if (failed) {
       throw new Error(
         `Restoring ${index} failed for ${failed.index?._id}: ${JSON.stringify(failed.index?.error)}`
+      );
+    }
+    const written = start + chunk.length;
+    if (
+      log &&
+      written < docs.length &&
+      (start / BULK_CHUNK_SIZE + 1) % PROGRESS_EVERY_CHUNKS === 0
+    ) {
+      log.info(
+        `Restoring ${index}: ${written} of ${docs.length} documents (${Math.round(
+          (Date.now() - startedAt) / 1000
+        )}s)`
       );
     }
   }
@@ -294,7 +321,8 @@ export const restoreKnowledge = async ({
     await writeAll(
       esClient,
       KNOWLEDGE_INDICES[system],
-      hits.map((hit) => toTargetSpace(hit, sourceSpaceId, targetSpaceId))
+      hits.map((hit) => toTargetSpace(hit, sourceSpaceId, targetSpaceId)),
+      log
     );
     const newest = hits
       .map((hit) => String(hit._source['@timestamp'] ?? ''))
