@@ -1066,6 +1066,7 @@ Follow [`evals/connector_probe/`](evals/connector_probe) for a quick agent call,
 | `NIGHTSHIFT_DATASETS`            | Comma-separated dataset ids (whitespace trimmed), which can be combined, e.g. `trace-only,wiki-optimize`. `trace-only` selects the file-driven investigations; unset or `all` runs them too, and so does a stored `NIGHTSHIFT_DATASET_NAME` when selection is unset. Without sandbox credentials, unset, `all` and `trace-only` fail before any test runs, even when Scout is reused. `connector-probe` selects the [connector probes](#connector-probes), which unset and `all` never include; neither do the ids of the [Customer-0 stored datasets](#customer-0-stored-datasets). `wiki-optimize` selects the [Wiki optimizer replay](#wiki-optimizer-replay), which unset and `all` never include and which needs no sandbox credentials. `orcabench` selects the isolated ORCA dataset and cannot be combined with other ids; it requires an ORCA-configured Scout server. `reinforcement` selects the [reinforcement micro-eval](#reinforcement-micro-eval) and enables decision trees without turning Wiki on; it needs sandbox credentials, cannot be combined with other ids or with `NIGHTSHIFT_KNOWLEDGE`, and unset and `all` never include it. Unknown ids fail early. |
 | `NIGHTSHIFT_KNOWLEDGE`           | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) to turn on and restore before the first example. Unset turns them all off. See [knowledge switches](#knowledge-switches).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `NIGHTSHIFT_LEARNING`            | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) that learn while the examples run, one at a time, from empty indices unless `NIGHTSHIFT_KNOWLEDGE` restores some. Unset leaves learning as before. See [learning switch](#learning-switch). |
+| `NIGHTSHIFT_ORCA_CASE_IDS_FILE`  | JSON file (`name`, `release`, `case_ids`), relative to the repository root, of the ORCA tasks to run, in order. Not with `NIGHTSHIFT_ORCA_SLICE`. See [public 755](#public-755). |
 | `NIGHTSHIFT_PROBE_EXAMPLES_FILE` | Examples file for `connector-probe`; required when it is selected. See [connector probes](#connector-probes).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `NIGHTSHIFT_WIKI_REPLAY_FILE` | Replay file for `wiki-optimize`; the bundled synthetic examples when unset. Same `nightshift/` dataset-file format as the investigation examples, with the round and expectation fields in [Wiki optimizer replay](#wiki-optimizer-replay). |
 | `NIGHTSHIFT_PROBE_TIME_BUDGET_S` | Seconds a probe may take before `within_time_budget` scores 0 (default 30).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -1409,6 +1410,24 @@ release's examples and show up in their history in the Evals UI. Each slice is i
 `Nightshift ORCA investigation traces (slice <index>/<count>)`, so a slice's checks see only its own
 scores, while slices of one build share its execution and so merge into one row of a comparison.
 The slice count can change between runs without breaking that history.
+
+`NIGHTSHIFT_ORCA_CASE_IDS_FILE=<path>` runs a chosen list of tasks instead, in the list's order. The
+path is relative to the repository root, and the file is JSON:
+
+```json
+{ "name": "lc-v1-train", "release": "public755", "case_ids": ["<case_id>", "<case_id>"] }
+```
+
+- `release` must match `NIGHTSHIFT_ORCA_RELEASE` (`sampled50` when unset), every case must be in
+  that release, and none may repeat. It can't be combined with `NIGHTSHIFT_ORCA_SLICE`.
+- Like a slice, the list runs against the release itself and is its own experiment,
+  `Nightshift ORCA investigation traces (<name>)`. Every score records `dataset_case_ids` (the
+  name) and `dataset_case_ids_sha256`, a digest of the cases in order, so runs of an edited list
+  don't pass as comparable.
+- Tasks start in the list's order, also across cutoffs: each enters the cutoff gate only after the
+  one before it has started. With [`NIGHTSHIFT_LEARNING`](#learning-switch) (one task at a time)
+  they run exactly in that order. With several at a time, a task with a new cutoff waits for the
+  running ones to finish before its key goes on, so a list that alternates cutoffs runs slower.
 
 Report the 755 by `orca_difficulty` (Easy, Medium, Hard), so a rate is read against the paper's
 tier of the same name, with `execution_success` and the number of unscored runs next to each

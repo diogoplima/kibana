@@ -48,6 +48,7 @@ import {
   withOrcaKeysInvalidated,
 } from './orca_cutoff';
 import { createOrcaCutoffGate } from './orca_cutoff_gate';
+import { createInOrderGate } from './orca_case_ids';
 import { saveOrcaConnector } from './orca_connector';
 import {
   assertExecutionSuccessRate,
@@ -75,6 +76,7 @@ export const registerInvestigationEvaluation = ({
     !process.env.NIGHTSHIFT_DATASET_NAME,
   metadata: experimentMetadata = {},
   selectExamples,
+  runInSelectedOrder = false,
   prepareExample = (example) => example,
   extraEvaluators = () => [],
   excludeEvaluators = [],
@@ -97,6 +99,8 @@ export const registerInvestigationEvaluation = ({
    * that split it between them merge into one dataset.
    */
   selectExamples?: (examples: InvestigationExample[]) => InvestigationExample[];
+  /** Starts ORCA tasks in the order `selectExamples` returns them, rather than the dataset's. */
+  runInSelectedOrder?: boolean;
   /** Turns a stored example into the one the investigation runs, e.g. to compose its prompt when the run starts. */
   prepareExample?: (example: InvestigationExample) => InvestigationExample;
   /** Evaluators scored in addition to the investigation judges, built with the run's judge connection. */
@@ -284,28 +288,38 @@ export const registerInvestigationEvaluation = ({
                 concurrency,
                 activate: (cutoff) => saveOrcaConnector(kbnClient, { url, apiKey: keyFor(cutoff) }),
               });
+              // The gate runs a cutoff's waiting tasks together, so a list's order holds only when
+              // each task enters it after the one before it has started.
+              const inOrder = createInOrderGate(
+                runInSelectedOrder ? selectedExamples.map(({ metadata }) => metadata.case_id) : []
+              );
               return runExperiment({
                 // Every task enters the gate at once, and the gate runs `concurrency` of them.
                 runConcurrency: selectedExamples.length * repetitions,
                 task: (example) =>
-                  inCutoff(getOrcaCutoff(example), async () => {
-                    const output = await runInvestigation(fetch, example, connector);
-                    const { investigation_id: investigationId, case_id: caseId } = output;
-                    // The next cutoff's key must not reach an investigation that outlived its poll.
-                    if (
-                      investigationId &&
-                      !(await waitForInvestigationToEnd(fetch, investigationId, ORCA_SETTLE_MS))
-                    ) {
-                      throw new Error(
-                        `ORCA investigation ${investigationId} (${caseId}) still ran ${
-                          ORCA_SETTLE_MS / 60_000
-                        } minutes after its timeout, so no other cutoff's key can be put in place`
-                      );
-                    }
-                    return output;
+                  inOrder(
+                    example.metadata.case_id,
+                    (started) =>
+                      inCutoff(getOrcaCutoff(example), async () => {
+                        started();
+                        const output = await runInvestigation(fetch, example, connector);
+                        const { investigation_id: investigationId, case_id: caseId } = output;
+                        // The next cutoff's key must not reach an investigation that outlived its poll.
+                        if (
+                          investigationId &&
+                          !(await waitForInvestigationToEnd(fetch, investigationId, ORCA_SETTLE_MS))
+                        ) {
+                          throw new Error(
+                            `ORCA investigation ${investigationId} (${caseId}) still ran ${
+                              ORCA_SETTLE_MS / 60_000
+                            } minutes after its timeout, so no other cutoff's key can be put in place`
+                          );
+                        }
+                        return output;
+                      })
                     // The report reads only what the investigation recorded, so the next cutoff
                     // need not wait for it.
-                  }).then((output) => addOrcaReport(reportDeps, output)),
+                  ).then((output) => addOrcaReport(reportDeps, output)),
               });
             });
           } else {
