@@ -240,12 +240,15 @@ const readKnowledgeSource = async (
 
 /**
  * Each selected system's documents from a snapshot `saveKnowledgeSnapshot` wrote, at
- * `NIGHTSHIFT_KNOWLEDGE_FILE` (relative to the repository root).
+ * `NIGHTSHIFT_KNOWLEDGE_FILE` (relative to the repository root). A system the snapshot saved with no
+ * documents restores as empty, with a warning: a learning run can legitimately learn nothing in
+ * one system. A system the file never saved is an error.
  */
 const readKnowledgeFile = (
   file: string,
   systems: KnowledgeSystem[],
-  readFile: (path: string) => string
+  readFile: (path: string) => string,
+  log: Pick<ToolingLog, 'warning'>
 ): KnowledgeRead => {
   const snapshot = JSON.parse(readFile(resolve(REPO_ROOT, file))) as Partial<KnowledgeSnapshot>;
   if (snapshot.format !== KNOWLEDGE_SNAPSHOT_FORMAT || !snapshot.systems || !snapshot.space_id) {
@@ -253,8 +256,13 @@ const readKnowledgeFile = (
   }
   const dumps: KnowledgeDumps = new Map();
   for (const system of systems) {
-    const hits = snapshot.systems[system] ?? [];
-    requireDocuments(system, hits.length, file);
+    const hits = snapshot.systems[system];
+    if (!hits) {
+      throw new Error(`NIGHTSHIFT_KNOWLEDGE_FILE=${file} has no ${system} entry`);
+    }
+    if (hits.length === 0) {
+      log.warning(`${file} holds no ${system} documents, so ${system} starts empty`);
+    }
     dumps.set(system, hits);
   }
   return {
@@ -308,7 +316,7 @@ export const restoreKnowledge = async ({
 
   const knowledgeFile = env.NIGHTSHIFT_KNOWLEDGE_FILE?.trim();
   const { sourceSpaceId, knowledgeSource, dumps } = knowledgeFile
-    ? readKnowledgeFile(knowledgeFile, systems, readFile)
+    ? readKnowledgeFile(knowledgeFile, systems, readFile, log)
     : await readKnowledgeSource(env, systems, createSourceClient);
   const metadata: Record<string, string | number> = {
     ...learningMetadata,
@@ -318,12 +326,15 @@ export const restoreKnowledge = async ({
 
   await clearKnowledge(esClient, targetSpaceId);
   for (const [system, hits] of dumps) {
-    await writeAll(
-      esClient,
-      KNOWLEDGE_INDICES[system],
-      hits.map((hit) => toTargetSpace(hit, sourceSpaceId, targetSpaceId)),
-      log
-    );
+    // An empty bulk request is rejected, and there is nothing to write.
+    if (hits.length > 0) {
+      await writeAll(
+        esClient,
+        KNOWLEDGE_INDICES[system],
+        hits.map((hit) => toTargetSpace(hit, sourceSpaceId, targetSpaceId)),
+        log
+      );
+    }
     const newest = hits
       .map((hit) => String(hit._source['@timestamp'] ?? ''))
       .reduce((latest, each) => (each > latest ? each : latest), '');

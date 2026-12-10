@@ -318,9 +318,38 @@ describe('restoreKnowledge from NIGHTSHIFT_KNOWLEDGE_FILE', () => {
     });
   });
 
+  it('restores a system the snapshot saved empty as empty, with a warning', async () => {
+    const esClient = createTarget();
+    const warn = jest.spyOn(log, 'warning').mockImplementation(() => {});
+
+    const metadata = await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['memory', 'decision-trees'],
+      learning: [],
+      env: { NIGHTSHIFT_KNOWLEDGE_FILE: '/snapshots/x.json' },
+      readFile: () => JSON.stringify(snapshot),
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      '/snapshots/x.json holds no memory documents, so memory starts empty'
+    );
+    // Only the trees are written; an empty bulk request would be rejected.
+    expect(esClient.bulk).toHaveBeenCalledTimes(1);
+    expect(metadata).toMatchObject({
+      knowledge_memory_documents: 0,
+      knowledge_decision_trees_documents: 1,
+    });
+    warn.mockRestore();
+  });
+
   it.each([
     ['not a snapshot', '{"systems":{}}', 'is not a nightshift-knowledge-snapshot/v1 file'],
-    ['empty for a selected system', JSON.stringify(snapshot), 'has no memory documents'],
+    [
+      'missing a selected system',
+      JSON.stringify({ ...snapshot, systems: { 'decision-trees': [treeHit] } }),
+      'NIGHTSHIFT_KNOWLEDGE_FILE=/snapshots/x.json has no memory entry',
+    ],
   ])('fails before clearing anything when the file is %s', async (_label, contents, message) => {
     const esClient = createTarget();
     await expect(

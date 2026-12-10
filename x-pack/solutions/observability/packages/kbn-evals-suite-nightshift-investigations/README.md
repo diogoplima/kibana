@@ -703,7 +703,8 @@ NIGHTSHIFT_LEARNING=decision-trees NIGHTSHIFT_DATASETS=orcabench \
 - `NIGHTSHIFT_KNOWLEDGE_FILE=<file>` (relative to the repository root, or absolute) makes
   `NIGHTSHIFT_KNOWLEDGE` restore from such a snapshot instead of a source cluster, so no
   `nightshiftKnowledge` block or knowledge key is needed. The rest is as with a cluster: every
-  system is cleared first, each selected system must have documents in the file, learning stays
+  system is cleared first, each selected system must have an entry in the file (one saved empty, because
+  a learning run learned nothing there, restores as empty with a warning), learning stays
   frozen unless `NIGHTSHIFT_LEARNING` is set, and scores record
   `knowledge_source: file:<name>@<created_at>`. Together the two let a run be tested on exactly
   what an earlier learning run learned:
