@@ -15,6 +15,7 @@ import {
   INVESTIGATION_TIMEOUT_MS,
   STILL_IN_PROGRESS_ERROR_PREFIX,
   UNPERSISTED_CONVERSATION_ERROR,
+  runFollowUp,
   runInvestigation,
   waitForInvestigationToEnd,
 } from './task';
@@ -570,5 +571,97 @@ describe('waitForInvestigationToEnd', () => {
     const fetch = jest.fn().mockRejectedValue(notFound());
 
     await expect(waitForInvestigationToEnd(fetch, 'investigation', 0)).resolves.toBe(false);
+  });
+});
+
+describe('runFollowUp', () => {
+  const round = (status = ConversationRoundStatus.completed) => ({ status, steps: [] });
+  // Routes by path, so the order of investigation and conversation reads does not matter.
+  const routed = (
+    reads: { investigations: unknown[]; conversations: unknown[] },
+    startId: string
+  ) =>
+    jest.fn(async (path: string) => {
+      if (path === '/internal/nightshift/investigations') return { investigation_id: startId };
+      const queue = path.startsWith('/api/agent_builder/conversations/')
+        ? reads.conversations
+        : reads.investigations;
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (next instanceof Error) throw next;
+      return next;
+    });
+
+  it('continues the investigation through its manual subject and waits for the new round', async () => {
+    const fetch = routed(
+      {
+        investigations: [investigation({ in_progress: true }), investigation()],
+        conversations: [
+          // The follow-up's round has not been added yet, then it is still running.
+          { rounds: [round()] },
+          { rounds: [round(), round(ConversationRoundStatus.inProgress)] },
+          { rounds: [round(), round()] },
+        ],
+      },
+      'investigation'
+    );
+
+    const outcome = await runFollowUp(fetch as never, {
+      investigationId: 'investigation',
+      roundsBefore: 1,
+      message: 'The root cause was adFailure.',
+      connector,
+    });
+
+    expect(outcome).toEqual({
+      message: 'The root cause was adFailure.',
+      conversation_round_count: 2,
+    });
+    expect(fetch).toHaveBeenCalledWith('/internal/nightshift/investigations', {
+      method: 'POST',
+      body: JSON.stringify({
+        subject: { type: 'manual', id: 'investigation' },
+        message: 'The root cause was adFailure.',
+        connector_id: 'investigation-model',
+      }),
+    });
+  });
+
+  it('fails when the follow-up opens a new investigation instead', async () => {
+    const fetch = routed({ investigations: [investigation()], conversations: [] }, 'other');
+
+    expect(
+      await runFollowUp(fetch as never, {
+        investigationId: 'investigation',
+        roundsBefore: 1,
+        message: 'm',
+        connector,
+      })
+    ).toEqual({
+      message: 'm',
+      error: 'The follow-up opened investigation other instead of continuing investigation',
+    });
+  });
+
+  it('retries transient reads and gives up after its timeout', async () => {
+    const fetch = routed(
+      {
+        investigations: [httpError(503, 'unavailable'), investigation()],
+        conversations: [{ rounds: [round()] }],
+      },
+      'investigation'
+    );
+
+    const outcome = await runFollowUp(fetch as never, {
+      investigationId: 'investigation',
+      roundsBefore: 1,
+      message: 'm',
+      connector,
+      timeoutMs: -1,
+    });
+
+    expect(outcome).toEqual({
+      message: 'm',
+      error: expect.stringContaining('The follow-up round had not ended after'),
+    });
   });
 });

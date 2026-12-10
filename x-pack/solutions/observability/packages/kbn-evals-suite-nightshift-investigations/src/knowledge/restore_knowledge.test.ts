@@ -5,13 +5,20 @@
  * 2.0.
  */
 
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import type { Client } from '@elastic/elasticsearch';
 import { ToolingLog } from '@kbn/tooling-log';
 import {
   KNOWLEDGE_INDICES,
   LEGACY_WIKI_AI_INDEX_DEST,
+  KNOWLEDGE_SNAPSHOT_FORMAT,
+  KNOWLEDGE_SNAPSHOT_VOLUME,
   restoreKnowledge,
+  saveKnowledgeSnapshot,
   selectedKnowledge,
+  selectedLearning,
   toTargetSpace,
 } from './restore_knowledge';
 
@@ -68,6 +75,14 @@ describe('selectedKnowledge', () => {
   });
 });
 
+describe('selectedLearning', () => {
+  it('returns the selection in canonical order and rejects unknown systems', () => {
+    expect(selectedLearning(undefined)).toEqual([]);
+    expect(selectedLearning('decision-trees, memory')).toEqual(['memory', 'decision-trees']);
+    expect(() => selectedLearning('cortex')).toThrow('Unknown NIGHTSHIFT_LEARNING systems: cortex');
+  });
+});
+
 describe('toTargetSpace', () => {
   it('rewrites the id prefix and space_id, keeping every other field', () => {
     expect(toTargetSpace(memoryHit, 'ops', 'default')).toEqual({
@@ -97,10 +112,51 @@ describe('restoreKnowledge', () => {
     const esClient = createTarget();
     const createSourceClient = jest.fn();
     expect(
-      await restoreKnowledge({ esClient, log, systems: [], env: ENV, createSourceClient })
+      await restoreKnowledge({
+        esClient,
+        log,
+        systems: [],
+        learning: [],
+        env: ENV,
+        createSourceClient,
+      })
     ).toEqual({ knowledge: 'none' });
     expect(createSourceClient).not.toHaveBeenCalled();
     expect(esClient.deleteByQuery).not.toHaveBeenCalled();
+  });
+
+  it('clears every system without reading a source when only learning is on', async () => {
+    const esClient = createTarget();
+    const createSourceClient = jest.fn();
+    expect(
+      await restoreKnowledge({
+        esClient,
+        log,
+        systems: [],
+        learning: ['decision-trees'],
+        env: {},
+        createSourceClient,
+      })
+    ).toEqual({ knowledge: 'none', learning: 'decision-trees' });
+    expect(createSourceClient).not.toHaveBeenCalled();
+    expect(esClient.deleteByQuery.mock.calls.map(([params]) => params.index)).toEqual(
+      Object.values(KNOWLEDGE_INDICES)
+    );
+    expect(esClient.bulk).not.toHaveBeenCalled();
+  });
+
+  it('records the learning systems next to restored knowledge', async () => {
+    const esClient = createTarget();
+    const source = createSource({ [KNOWLEDGE_INDICES.memory]: [memoryHit] });
+    const metadata = await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['memory'],
+      learning: ['memory', 'wiki'],
+      env: ENV,
+      createSourceClient: () => source,
+    });
+    expect(metadata).toMatchObject({ knowledge: 'memory', learning: 'memory,wiki' });
   });
 
   it('clears every system in the eval space and writes only the selected ones', async () => {
@@ -218,5 +274,141 @@ describe('restoreKnowledge', () => {
         createSourceClient: () => createSource({ [KNOWLEDGE_INDICES.memory]: [memoryHit] }),
       })
     ).rejects.toThrow('inference_exception');
+  });
+});
+
+describe('restoreKnowledge from NIGHTSHIFT_KNOWLEDGE_FILE', () => {
+  const treeHit = {
+    _id: 'default:tree_x',
+    _source: { '@timestamp': '2026-12-09T10:00:00Z', attributes: { space_id: 'default' } },
+  };
+  const snapshot = {
+    format: KNOWLEDGE_SNAPSHOT_FORMAT,
+    space_id: 'default',
+    created_at: '2026-12-09T12:00:00.000Z',
+    systems: { memory: [], wiki: [], 'decision-trees': [treeHit] },
+  };
+
+  it('restores the selected systems from the file, without a source cluster', async () => {
+    const esClient = createTarget();
+    const createSourceClient = jest.fn();
+    const readFile = jest.fn(() => JSON.stringify(snapshot));
+
+    const metadata = await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['decision-trees'],
+      learning: [],
+      env: { NIGHTSHIFT_KNOWLEDGE_FILE: '/snapshots/lc-v1-train-r1.json' },
+      createSourceClient,
+      readFile,
+    });
+
+    expect(readFile).toHaveBeenCalledWith('/snapshots/lc-v1-train-r1.json');
+    expect(createSourceClient).not.toHaveBeenCalled();
+    expect(esClient.deleteByQuery).toHaveBeenCalledTimes(Object.keys(KNOWLEDGE_INDICES).length);
+    expect(esClient.bulk.mock.calls[0][0].operations).toEqual([
+      { index: { _index: KNOWLEDGE_INDICES['decision-trees'], _id: 'default:tree_x' } },
+      treeHit._source,
+    ]);
+    expect(metadata).toMatchObject({
+      knowledge: 'decision-trees',
+      knowledge_source: 'file:lc-v1-train-r1.json@2026-12-09T12:00:00.000Z',
+      knowledge_decision_trees_documents: 1,
+    });
+  });
+
+  it('restores a system the snapshot saved empty as empty, with a warning', async () => {
+    const esClient = createTarget();
+    const warn = jest.spyOn(log, 'warning').mockImplementation(() => {});
+
+    const metadata = await restoreKnowledge({
+      esClient,
+      log,
+      systems: ['memory', 'decision-trees'],
+      learning: [],
+      env: { NIGHTSHIFT_KNOWLEDGE_FILE: '/snapshots/x.json' },
+      readFile: () => JSON.stringify(snapshot),
+    });
+
+    expect(warn).toHaveBeenCalledWith(
+      '/snapshots/x.json holds no memory documents, so memory starts empty'
+    );
+    // Only the trees are written; an empty bulk request would be rejected.
+    expect(esClient.bulk).toHaveBeenCalledTimes(1);
+    expect(metadata).toMatchObject({
+      knowledge_memory_documents: 0,
+      knowledge_decision_trees_documents: 1,
+    });
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['not a snapshot', '{"systems":{}}', 'is not a nightshift-knowledge-snapshot/v1 file'],
+    [
+      'missing a selected system',
+      JSON.stringify({ ...snapshot, systems: { 'decision-trees': [treeHit] } }),
+      'NIGHTSHIFT_KNOWLEDGE_FILE=/snapshots/x.json has no memory entry',
+    ],
+  ])('fails before clearing anything when the file is %s', async (_label, contents, message) => {
+    const esClient = createTarget();
+    await expect(
+      restoreKnowledge({
+        esClient,
+        log,
+        systems: ['memory'],
+        learning: [],
+        env: { NIGHTSHIFT_KNOWLEDGE_FILE: '/snapshots/x.json' },
+        readFile: () => contents,
+      })
+    ).rejects.toThrow(message);
+    expect(esClient.deleteByQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveKnowledgeSnapshot', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'knowledge-snapshot-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("writes every system's documents in the space, a missing index as empty", async () => {
+    const treeHit = { _id: 'default:tree_x', _source: { type: 'decision_tree' } };
+    const source = createSource({ [KNOWLEDGE_INDICES['decision-trees']]: [treeHit] }, [
+      KNOWLEDGE_INDICES.wiki,
+    ]);
+    const esClient = Object.assign(source, {
+      indices: { refresh: jest.fn().mockResolvedValue({}) },
+    }) as unknown as Client;
+    const write = jest.fn((file: string, content: string, { volume }: { volume: string }) => {
+      const path = join(dir, volume, file);
+      mkdirSync(join(dir, volume), { recursive: true });
+      writeFileSync(path, content);
+      return { path };
+    });
+
+    const { path, counts } = await saveKnowledgeSnapshot({
+      esClient,
+      log,
+      name: 'lc-v1-train-r1',
+      now: () => new Date('2026-12-09T00:00:00Z'),
+      write,
+    });
+
+    expect(path).toBe(join(dir, KNOWLEDGE_SNAPSHOT_VOLUME, 'lc-v1-train-r1.json'));
+    expect(counts).toEqual({ memory: 0, wiki: 0, 'decision-trees': 1 });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      format: KNOWLEDGE_SNAPSHOT_FORMAT,
+      space_id: 'default',
+      created_at: '2026-12-09T00:00:00.000Z',
+      systems: { memory: [], wiki: [], 'decision-trees': [treeHit] },
+    });
+  });
+
+  it('refuses a path instead of a name', async () => {
+    await expect(
+      saveKnowledgeSnapshot({ esClient: {} as Client, log, name: '../escape' })
+    ).rejects.toThrow('must be a name');
   });
 });

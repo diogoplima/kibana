@@ -107,6 +107,11 @@ export const resolveEvalSelection = (
       'Run reinforcement without NIGHTSHIFT_KNOWLEDGE; it seeds its own decision trees and never restores knowledge'
     );
   }
+  if (reinforcementSelected && env.NIGHTSHIFT_LEARNING?.trim()) {
+    throw new Error(
+      'Run reinforcement without NIGHTSHIFT_LEARNING; it seeds and reinforces its own decision trees'
+    );
+  }
   // The CI reinforcement shard runs on its own Scout server, which its scout hook starts with
   // decision trees on.
   if (env.EVAL_SHARD_ID === REINFORCEMENT_DATASET_ID) {
@@ -124,6 +129,20 @@ export const resolveEvalSelection = (
   }
   const orca =
     ORCA_SHARD_ID.test(env.EVAL_SHARD_ID ?? '') || env.NIGHTSHIFT_DATASETS?.trim() === 'orcabench';
+  // Simulated feedback replies with ORCA's ground truth, and only a learning run can learn from it.
+  const feedback = env.NIGHTSHIFT_FEEDBACK?.trim();
+  if (feedback && feedback !== 'none') {
+    if (!orca) {
+      throw new Error(
+        `NIGHTSHIFT_FEEDBACK=${feedback} needs ORCA's ground truth; select NIGHTSHIFT_DATASETS=orcabench`
+      );
+    }
+    if (!env.NIGHTSHIFT_LEARNING?.trim()) {
+      throw new Error(
+        `NIGHTSHIFT_FEEDBACK=${feedback} only matters while learning; set NIGHTSHIFT_LEARNING`
+      );
+    }
+  }
   if (orca) {
     if (!env.SANDBOX_API_KEY) throw new Error('ORCA investigations require SANDBOX_API_KEY');
     if (env.NIGHTSHIFT_CONNECTOR_SET !== 'orcabench') {

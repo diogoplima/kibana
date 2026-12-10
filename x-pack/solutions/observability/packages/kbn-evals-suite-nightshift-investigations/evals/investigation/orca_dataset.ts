@@ -16,6 +16,8 @@ import type { EvalsClient, EvaluationDataset } from '@kbn/evals';
 import { isOrcaConnectorId } from './connector_sets';
 import { investigationExampleSchema } from './types';
 import type { InvestigationExample } from './types';
+import { resolveOrcaCaseIds } from './orca_case_ids';
+import type { OrcaCaseIds } from './orca_case_ids';
 
 export interface OrcaRelease {
   id: string;
@@ -54,14 +56,19 @@ export interface OrcaSlice {
 export interface OrcaRun {
   release: OrcaRelease;
   slice?: OrcaSlice;
+  caseIds?: OrcaCaseIds;
 }
 
 /**
- * Which release and slice to run, from `NIGHTSHIFT_ORCA_RELEASE` (`sampled50` by default, or
- * `public755`) and `NIGHTSHIFT_ORCA_SLICE` (`<index>/<count>`, for example `3/8`). The Scout hook
- * sets the slice for the CI shards `orcabench-<index>-of-<count>`.
+ * Which release and tasks to run, from `NIGHTSHIFT_ORCA_RELEASE` (`sampled50` by default, or
+ * `public755`) and either `NIGHTSHIFT_ORCA_SLICE` (`<index>/<count>`, for example `3/8`) or
+ * `NIGHTSHIFT_ORCA_CASE_IDS_FILE` (a named, ordered case list). The Scout hook sets the slice for
+ * the CI shards `orcabench-<index>-of-<count>`.
  */
-export const resolveOrcaRun = (env: Record<string, string | undefined> = process.env): OrcaRun => {
+export const resolveOrcaRun = (
+  env: Record<string, string | undefined> = process.env,
+  readFile?: (path: string) => string
+): OrcaRun => {
   const releaseKey = env.NIGHTSHIFT_ORCA_RELEASE?.trim() || 'sampled50';
   const release = ORCA_RELEASES[releaseKey];
   assert(
@@ -69,6 +76,14 @@ export const resolveOrcaRun = (env: Record<string, string | undefined> = process
     `NIGHTSHIFT_ORCA_RELEASE=${releaseKey} is not one of ${Object.keys(ORCA_RELEASES).join(', ')}`
   );
   const sliceValue = env.NIGHTSHIFT_ORCA_SLICE?.trim();
+  const caseIds = resolveOrcaCaseIds(env, releaseKey, readFile);
+  if (caseIds) {
+    assert(
+      !sliceValue,
+      'Set NIGHTSHIFT_ORCA_SLICE or NIGHTSHIFT_ORCA_CASE_IDS_FILE, not both: each selects the tasks to run'
+    );
+    return { release, caseIds };
+  }
   if (!sliceValue) return { release };
   const match = /^(\d+)\/(\d+)$/.exec(sliceValue);
   const index = match ? Number(match[1]) : Number.NaN;

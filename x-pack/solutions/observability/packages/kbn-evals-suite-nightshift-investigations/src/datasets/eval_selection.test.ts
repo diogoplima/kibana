@@ -238,6 +238,15 @@ describe('reinforcement selection', () => {
     }
   );
 
+  it.each([{ NIGHTSHIFT_DATASETS: 'reinforcement' }, { EVAL_SHARD_ID: 'reinforcement' }])(
+    'rejects the learning switch alongside reinforcement (%o)',
+    (selection) => {
+      expect(() =>
+        resolveEvalSelection({ ...selection, ...WITH_SANDBOX, NIGHTSHIFT_LEARNING: 'wiki' })
+      ).toThrow('Run reinforcement without NIGHTSHIFT_LEARNING');
+    }
+  );
+
   it.each([undefined, 'all'])('never selects reinforcement for %s', (datasets) => {
     expect(
       resolveEvalSelection({
@@ -272,5 +281,39 @@ describe('ORCA selection', () => {
     expect(() =>
       resolveEvalSelection({ ...orcaEnv, NIGHTSHIFT_DATASETS: 'trace-only,orcabench' })
     ).toThrow('own Scout server');
+  });
+});
+
+describe('feedback selection', () => {
+  const orcaEnv = {
+    ...WITH_SANDBOX,
+    NIGHTSHIFT_CONNECTOR_SET: 'orcabench',
+    NIGHTSHIFT_DATASETS: 'orcabench',
+  };
+
+  it('allows a follow-up on a learning ORCA run, and none anywhere', () => {
+    expect(
+      resolveEvalSelection({
+        ...orcaEnv,
+        NIGHTSHIFT_LEARNING: 'decision-trees',
+        NIGHTSHIFT_FEEDBACK: 'followup',
+      })
+    ).toEqual({ ...NONE, runOrca: true });
+    expect(
+      resolveEvalSelection({ ...WITH_SANDBOX, NIGHTSHIFT_FEEDBACK: 'none' }).runInvestigations
+    ).toBe(true);
+  });
+
+  it('rejects a follow-up without learning or outside ORCA', () => {
+    expect(() => resolveEvalSelection({ ...orcaEnv, NIGHTSHIFT_FEEDBACK: 'followup' })).toThrow(
+      'NIGHTSHIFT_FEEDBACK=followup only matters while learning; set NIGHTSHIFT_LEARNING'
+    );
+    expect(() =>
+      resolveEvalSelection({
+        ...WITH_SANDBOX,
+        NIGHTSHIFT_LEARNING: 'decision-trees',
+        NIGHTSHIFT_FEEDBACK: 'followup',
+      })
+    ).toThrow("NIGHTSHIFT_FEEDBACK=followup needs ORCA's ground truth");
   });
 });

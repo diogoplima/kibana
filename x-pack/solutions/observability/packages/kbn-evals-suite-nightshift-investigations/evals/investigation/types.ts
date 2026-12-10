@@ -39,12 +39,25 @@ export interface InvestigationUsage {
 /** `running` while the investigation agent runs, `complete` after. */
 export type InvestigationRunState = 'running' | 'complete';
 
+/** What a simulated follow-up did, recorded on the run's output. */
+export interface FollowUpOutcome {
+  message: string;
+  /** Rounds the conversation held once the follow-up's round had ended. */
+  conversation_round_count?: number;
+  error?: string;
+}
+
 export interface InvestigationTaskOutput extends InvestigationJudgeOutput {
   case_id: string;
   conversation_id?: string;
   workflow_status?: InvestigationRunState;
   report_truncated?: boolean;
   conversation_round_count?: number;
+  /**
+   * `NIGHTSHIFT_FEEDBACK=followup` only: the follow-up posted after the investigation, once its
+   * learning had run. The rest of the output is the first round's, so scores grade that round.
+   */
+  feedback?: FollowUpOutcome;
   traceId?: string;
   /** Sandbox commands the egress firewall refused, counted over the whole conversation. */
   sandbox_egress_denied_count?: number;

@@ -16,7 +16,9 @@ import { evaluate } from '../../src/evaluate';
 import {
   KNOWLEDGE_RESTORE_BUDGET_MS,
   restoreKnowledge,
+  saveKnowledgeSnapshot,
   selectedKnowledge,
+  selectedLearning,
 } from '../../src/knowledge/restore_knowledge';
 import { loadInvestigationDataset } from './datasets';
 import { getDatasetCustomContext, replaceCustomContext } from './custom_context';
@@ -52,6 +54,10 @@ import {
   withOrcaKeysInvalidated,
 } from './orca_cutoff';
 import { createOrcaCutoffGate } from './orca_cutoff_gate';
+import { createInOrderGate } from './orca_case_ids';
+import { waitForLearning } from './learning_wait';
+import { giveFollowUpFeedback, selectedFeedback } from './feedback';
+import { OPTIMIZE_WAIT_BUDGET_MS } from '../reinforcement/task';
 import { saveOrcaConnector } from './orca_connector';
 import {
   assertExecutionSuccessRate,
@@ -79,6 +85,7 @@ export const registerInvestigationEvaluation = ({
     !process.env.NIGHTSHIFT_DATASET_NAME,
   metadata: experimentMetadata = {},
   selectExamples,
+  runInSelectedOrder = false,
   prepareExample = (example) => example,
   extraEvaluators = () => [],
   excludeEvaluators = [],
@@ -101,6 +108,8 @@ export const registerInvestigationEvaluation = ({
    * that split it between them merge into one dataset.
    */
   selectExamples?: (examples: InvestigationExample[]) => InvestigationExample[];
+  /** Starts ORCA tasks in the order `selectExamples` returns them, rather than the dataset's. */
+  runInSelectedOrder?: boolean;
   /** Turns a stored example into the one the investigation runs, e.g. to compose its prompt when the run starts. */
   prepareExample?: (example: InvestigationExample) => InvestigationExample;
   /** Evaluators scored in addition to the investigation judges, built with the run's judge connection. */
@@ -182,7 +191,13 @@ export const registerInvestigationEvaluation = ({
           evaluators: evaluators.length,
         });
         // The evals_nightshift_investigations config set sizes Task Manager for 16 investigations.
-        const concurrency = Math.min(orca ? 8 : 16, requestedConcurrency);
+        // With learning on, examples run one at a time, and each waits for its optimize run, so the
+        // next one reads what it learned.
+        const learning = selectedLearning().length > 0;
+        // F1 posts a follow-up after each task and waits for the learning it starts.
+        const feedback = selectedFeedback();
+        const followUps = feedback === 'followup';
+        const concurrency = learning ? 1 : Math.min(orca ? 8 : 16, requestedConcurrency);
         // ORCA runs one cutoff at a time, so only investigations sharing a cutoff run together.
         const rounds = orca
           ? cutoffs.reduce(
@@ -197,7 +212,12 @@ export const registerInvestigationEvaluation = ({
             )
           : Math.ceil((selectedExamples.length * repetitions) / concurrency);
         const timeoutMs =
-          rounds * (INVESTIGATION_TIMEOUT_MS + (orca ? ORCA_SETTLE_MS : 0) + 2 * 60_000) +
+          rounds *
+            (INVESTIGATION_TIMEOUT_MS +
+              (orca ? ORCA_SETTLE_MS : 0) +
+              (learning ? OPTIMIZE_WAIT_BUDGET_MS : 0) +
+              (followUps ? INVESTIGATION_TIMEOUT_MS + OPTIMIZE_WAIT_BUDGET_MS : 0) +
+              2 * 60_000) +
           // A report.md is written after its cutoff's turn, so only the last one adds to the run.
           (orca ? ORCA_REPORT_BUDGET_MS : 0) +
           5 * 60_000 +
@@ -253,6 +273,7 @@ export const registerInvestigationEvaluation = ({
                   ...knowledgeMetadata,
                   concurrency,
                   ...(orca ? { telemetry_cutoffs: cutoffs.length } : {}),
+                  ...(followUps ? { feedback } : {}),
                 },
                 task,
               },
@@ -287,37 +308,61 @@ export const registerInvestigationEvaluation = ({
                 concurrency,
                 activate: (cutoff) => saveOrcaConnector(kbnClient, { url, apiKey: keyFor(cutoff) }),
               });
+              // The gate runs a cutoff's waiting tasks together, so a list's order holds only when
+              // each task enters it after the one before it has started.
+              const inOrder = createInOrderGate(
+                runInSelectedOrder ? selectedExamples.map(({ metadata }) => metadata.case_id) : []
+              );
               return runExperiment({
                 // Every task enters the gate at once, and the gate runs `concurrency` of them.
                 runConcurrency: selectedExamples.length * repetitions,
                 task: (example) =>
-                  inCutoff(getOrcaCutoff(example), async () => {
-                    const output = await runInvestigation(fetch, example, connector);
-                    const { investigation_id: investigationId, case_id: caseId } = output;
-                    // The next cutoff's key must not reach an investigation that outlived its poll.
-                    if (
-                      investigationId &&
-                      !(await waitForInvestigationToEnd(fetch, investigationId, ORCA_SETTLE_MS))
-                    ) {
-                      throw new Error(
-                        `ORCA investigation ${investigationId} (${caseId}) still ran ${
-                          ORCA_SETTLE_MS / 60_000
-                        } minutes after its timeout, so no other cutoff's key can be put in place`
-                      );
-                    }
-                    return output;
+                  inOrder(
+                    example.metadata.case_id,
+                    (started) =>
+                      inCutoff(getOrcaCutoff(example), async () => {
+                        started();
+                        const startedAtMs = Date.now();
+                        const output = await runInvestigation(fetch, example, connector);
+                        const { investigation_id: investigationId, case_id: caseId } = output;
+                        // The next cutoff's key must not reach an investigation that outlived its poll.
+                        if (
+                          investigationId &&
+                          !(await waitForInvestigationToEnd(fetch, investigationId, ORCA_SETTLE_MS))
+                        ) {
+                          throw new Error(
+                            `ORCA investigation ${investigationId} (${caseId}) still ran ${
+                              ORCA_SETTLE_MS / 60_000
+                            } minutes after its timeout, so no other cutoff's key can be put in place`
+                          );
+                        }
+                        if (learning) await waitForLearning({ fetch, output, startedAtMs, log });
+                        // In the task's cutoff, so the agent's reply reads only that cutoff's data.
+                        if (followUps) {
+                          await giveFollowUpFeedback({ fetch, example, output, connector, log });
+                        }
+                        return output;
+                      })
                     // The report reads only what the investigation recorded, so the next cutoff
                     // need not wait for it.
-                  }).then((output) => addOrcaReport(reportDeps, output)),
+                  ).then((output) => addOrcaReport(reportDeps, output)),
               });
             });
           } else {
             await saveConnectorSetOnInvestigator(fetch, { withoutConnectors: bundledSynthetic });
             experimentResults = await runExperiment({
               runConcurrency: concurrency,
-              task: (example) => runInvestigation(fetch, prepareExample(example), connector),
+              task: async (example) => {
+                const startedAtMs = Date.now();
+                const output = await runInvestigation(fetch, prepareExample(example), connector);
+                if (learning) await waitForLearning({ fetch, output, startedAtMs, log });
+                return output;
+              },
             });
           }
+          // Saved before the checks below, so what a learning run learned survives a failed check.
+          const snapshotName = process.env.NIGHTSHIFT_KNOWLEDGE_SNAPSHOT_OUT?.trim();
+          if (snapshotName) await saveKnowledgeSnapshot({ esClient, log, name: snapshotName });
           const [experiment] = experimentResults;
 
           const runs = Object.values(experiment.runs);
@@ -367,7 +412,18 @@ export const registerInvestigationEvaluation = ({
                   { headers: { 'elastic-api-version': '2023-10-31' } }
                 );
                 expect(conversation.rounds.length).toBeGreaterThan(0);
-                expect(conversation.rounds).toHaveLength(output.conversation_round_count ?? 0);
+                // A follow-up adds a round; one that failed may or may not have.
+                if (output.feedback && output.feedback.conversation_round_count === undefined) {
+                  expect(conversation.rounds.length).toBeGreaterThanOrEqual(
+                    output.conversation_round_count ?? 0
+                  );
+                } else {
+                  expect(conversation.rounds).toHaveLength(
+                    output.feedback?.conversation_round_count ??
+                      output.conversation_round_count ??
+                      0
+                  );
+                }
                 if (orca && hasOrcaTelemetryQuery(conversation.rounds)) {
                   casesWithOrcaTelemetry.push(output.case_id);
                 }

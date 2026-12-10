@@ -58,6 +58,7 @@ describe.each([
     delete process.env.NIGHTSHIFT_CONNECTORS_KIBANA_CONFIG;
     delete process.env.NIGHTSHIFT_DECISION_TREES;
     delete process.env.NIGHTSHIFT_KNOWLEDGE;
+    delete process.env.NIGHTSHIFT_LEARNING;
     for (const key of Object.keys(process.env)) {
       if (key.startsWith('SANDBOX_')) delete process.env[key];
     }
@@ -191,6 +192,26 @@ describe.each([
       '--xpack.nightshift_investigations.memory.enabled=false',
       '--xpack.nightshift_investigations.decision_trees.enabled=true',
       '--xpack.nightshift_investigations.learning.enabled=false',
+    ]);
+  });
+
+  it('turns on the learning systems and keeps learning on with NIGHTSHIFT_LEARNING', () => {
+    expect(knowledgeArgsFor({ NIGHTSHIFT_LEARNING: 'decision-trees' })).toEqual([
+      '--xpack.nightshift_investigations.wiki.enabled=false',
+      '--xpack.nightshift_investigations.memory.enabled=false',
+      '--xpack.nightshift_investigations.decision_trees.enabled=true',
+      '--xpack.nightshift_investigations.learning.enabled=true',
+    ]);
+  });
+
+  it('learns on top of restored knowledge when both switches are set', () => {
+    expect(
+      knowledgeArgsFor({ NIGHTSHIFT_KNOWLEDGE: 'memory', NIGHTSHIFT_LEARNING: 'wiki' })
+    ).toEqual([
+      '--xpack.nightshift_investigations.wiki.enabled=true',
+      '--xpack.nightshift_investigations.memory.enabled=true',
+      '--xpack.nightshift_investigations.decision_trees.enabled=false',
+      '--xpack.nightshift_investigations.learning.enabled=true',
     ]);
   });
 

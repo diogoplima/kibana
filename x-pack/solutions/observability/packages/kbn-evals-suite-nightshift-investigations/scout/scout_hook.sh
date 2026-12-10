@@ -190,12 +190,17 @@ requested=",${knowledge_input// /},"
 for system in memory wiki decision-trees; do
   [[ "$requested" == *",$system,"* ]] && knowledge+="${knowledge:+,}$system"
 done
+# NIGHTSHIFT_KNOWLEDGE_FILE restores a saved snapshot (the eval reads it), so no source cluster
+# is needed; the connector set still decides what the run investigates.
+knowledge_file="${NIGHTSHIFT_KNOWLEDGE_FILE:-}"
 if [[ -n "$knowledge" ]]; then
   if [[ -z "$connector_set" ]]; then
     echo "nightshift-investigations scout hook: NIGHTSHIFT_KNOWLEDGE requires a connector set," \
       "whose endpoint the knowledge is read from" >&2
     exit 1
   fi
+fi
+if [[ -n "$knowledge" && -z "$knowledge_file" ]]; then
   knowledge_url="$(config_value ".nightshiftKnowledge.\"$connector_set\".url")"
   knowledge_key="$(config_value ".nightshiftKnowledge.\"$connector_set\".apiKey")"
   knowledge_space="$(config_value ".nightshiftKnowledge.\"$connector_set\".spaceId")"
@@ -211,6 +216,39 @@ if [[ -n "$knowledge" ]]; then
     echo "nightshift-investigations scout hook: NIGHTSHIFT_KNOWLEDGE requires" \
       "nightshiftKnowledge.$connector_set.url and apiKey (the default set may instead use" \
       "NIGHTSHIFT_KNOWLEDGE_ES_URL and NIGHTSHIFT_KNOWLEDGE_ES_API_KEY), with no credentials in the URL" >&2
+    exit 1
+  fi
+fi
+
+# Learning switch: NIGHTSHIFT_LEARNING lists the systems (memory, wiki, decision-trees) that learn
+# while the examples run, starting from empty indices unless NIGHTSHIFT_KNOWLEDGE restores some.
+# It reads no knowledge source, so it needs no connector set; learning runs investigations, so it
+# needs the sandbox. The reinforcement micro-eval seeds and reinforces its own trees.
+learning=''
+learning_input="${NIGHTSHIFT_LEARNING:-}"
+for system in ${learning_input//,/ }; do
+  case "$system" in
+    memory | wiki | decision-trees) ;;
+    *)
+      echo "nightshift-investigations scout hook: unknown NIGHTSHIFT_LEARNING system '$system';" \
+        "use memory, wiki or decision-trees" >&2
+      exit 1
+      ;;
+  esac
+done
+requested_learning=",${learning_input// /},"
+for system in memory wiki decision-trees; do
+  [[ "$requested_learning" == *",$system,"* ]] && learning+="${learning:+,}$system"
+done
+if [[ -n "$learning" ]]; then
+  if [[ -n "$decision_trees" ]]; then
+    echo "nightshift-investigations scout hook: run reinforcement without NIGHTSHIFT_LEARNING;" \
+      "it seeds and reinforces its own decision trees" >&2
+    exit 1
+  fi
+  if [[ -z "$api_key" ]]; then
+    echo "nightshift-investigations scout hook: NIGHTSHIFT_LEARNING runs investigations, so it" \
+      "requires sandbox credentials (sandbox.apiKey or SANDBOX_API_KEY)" >&2
     exit 1
   fi
 fi
@@ -265,6 +303,7 @@ HOOK_HOST="$host" \
   HOOK_KNOWLEDGE_SPACE="$knowledge_space" \
   HOOK_KIBANA_CONFIG="$script_dir/kibana.sandbox.yml" \
   HOOK_DECISION_TREES="$decision_trees" \
+  HOOK_LEARNING="$learning" \
   jq -n '{
     env: (({
       SANDBOX_API_HOST: $ENV.HOOK_HOST,
@@ -291,10 +330,12 @@ HOOK_HOST="$host" \
       NIGHTSHIFT_ORCA_ES_PASSWORD: $ENV.HOOK_ORCA_PASSWORD
     } + (if $ENV.HOOK_ORCA_SLICE != "" then {
       NIGHTSHIFT_ORCA_SLICE: $ENV.HOOK_ORCA_SLICE
-    } else {} end) else {} end) + (if $ENV.HOOK_KNOWLEDGE == "" then {} else {
+    } else {} end) else {} end) + (if $ENV.HOOK_KNOWLEDGE == "" then {} else ({
       NIGHTSHIFT_KNOWLEDGE: $ENV.HOOK_KNOWLEDGE,
       NIGHTSHIFT_KNOWLEDGE_ES_URL: $ENV.HOOK_KNOWLEDGE_URL,
       NIGHTSHIFT_KNOWLEDGE_ES_API_KEY: $ENV.HOOK_KNOWLEDGE_KEY,
       NIGHTSHIFT_KNOWLEDGE_SPACE_ID: $ENV.HOOK_KNOWLEDGE_SPACE
+    } | with_entries(select(.value != ""))) end) + (if $ENV.HOOK_LEARNING == "" then {} else {
+      NIGHTSHIFT_LEARNING: $ENV.HOOK_LEARNING
     } end))
   }'

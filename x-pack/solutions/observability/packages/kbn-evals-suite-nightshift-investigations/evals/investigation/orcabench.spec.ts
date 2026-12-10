@@ -13,8 +13,9 @@ import {
   resolveOrcaTelemetryVariant,
   selectOrcaSlice,
 } from './orca_dataset';
+import { selectOrcaCaseIds } from './orca_case_ids';
 
-const { release, slice } = resolveOrcaRun();
+const { release, slice, caseIds } = resolveOrcaRun();
 const telemetryVariant = resolveOrcaTelemetryVariant();
 
 registerInvestigationEvaluation({
@@ -26,6 +27,14 @@ registerInvestigationEvaluation({
         // Slices of one build run as separate experiments, so each post-run check sees only its
         // own scores; they still share the execution and dataset the comparison groups by.
         experimentName: `Nightshift ORCA investigation traces (slice ${slice.index}/${slice.count})`,
+      }
+    : {}),
+  ...(caseIds
+    ? {
+        // Runs the listed tasks in the list's order, which matters once examples learn from earlier ones.
+        selectExamples: (examples) => selectOrcaCaseIds(examples, caseIds),
+        runInSelectedOrder: true,
+        experimentName: `Nightshift ORCA investigation traces (${caseIds.name})`,
       }
     : {}),
   // Execute exactly the fetched, validated snapshot rather than resolving mutable contents again.
@@ -42,5 +51,6 @@ registerInvestigationEvaluation({
     // The agent may read the demo's source at the commit the paper pins, through custom context.
     source_code: `opentelemetry-demo@${ORCA_DEMO_COMMIT}`,
     ...(slice ? { dataset_slice: `${slice.index}/${slice.count}` } : {}),
+    ...(caseIds ? { dataset_case_ids: caseIds.name, dataset_case_ids_sha256: caseIds.sha256 } : {}),
   },
 });

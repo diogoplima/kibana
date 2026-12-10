@@ -1,0 +1,195 @@
+{
+  "name": "lc-v1-test",
+  "release": "public755",
+  "case_ids": [
+    "d4-cc2-adhighcpu-on-01-hard_control_pre60m_at",
+    "d4-cc2-adhighcpu-on-01-hard_ttd480m_at_off+10m",
+    "d4-cc2-admanualgc-on-01-hard_control_post60m_at",
+    "d4-d3dep-productcatalogfailure-on-11-easy_ttd480m_at_off+10m",
+    "d4-d3dep-paymentfailure-10-univ00-universal_ttd480m_at_off+10m",
+    "d4-d3dep-paymentfailure-50-02-hard_ttd480m_at_off+10m",
+    "d4-d3dep-paymentunreachable-on-04-easy_ttd480m_at_off+10m",
+    "d5-ic2-loadgeneratorfloodhomepage-on-01-hard_control_pre60m_at",
+    "d5-ic2-imageslowload-on-univ00-universal_ttd60m_at_off+10m",
+    "d5-ic2-imageslowload-on-03-easy_ttd480m_at_off+10m",
+    "d5-ic2-loadgeneratorfloodhomepage-on-01-hard_ttd480m_at_off+10m",
+    "d5-ic2-adfailure-on-02-hard_control_post60m_at",
+    "d5-d4dep-paymentfailure-10-univ00-universal_ttd480m_at_off+10m",
+    "d5-d4dep-paymentfailure-50-00-hard_ttd480m_at_off+10m",
+    "d5-d4dep-paymentunreachable-on-03-easy_ttd480m_at_off+10m",
+    "d6-big-productcatalogfailure-on-05-easy_ttd60m_at_off+10m",
+    "d6-big-recommendationcachefailure-on-01-hard_ttd60m_at_off+10m",
+    "d6-big-cartfailure-on-05-easy_ttd60m_at_off+10m",
+    "d6-big-paymentfailure-10-univ00-universal_ttd60m_at_off+10m",
+    "d6-big-paymentfailure-100-univ00-universal_ttd15m_at_off+10m",
+    "d6-big-admanualgc-on-univ00-universal_ttd480m_at_off+10m",
+    "d6-big-paymentfailure-50-01-hard_ttd480m_at_off+10m"
+  ],
+  "outages": {
+    "d4-cc2-adhighcpu-on-01-hard_control_pre60m_at": {
+      "outage": "d4-cc2-adHighCpu-on",
+      "covers": []
+    },
+    "d4-cc2-adhighcpu-on-01-hard_ttd480m_at_off+10m": {
+      "outage": "d4-cc2-adManualGc-on",
+      "covers": [
+        "d4-cc2-adManualGc-on"
+      ]
+    },
+    "d4-cc2-admanualgc-on-01-hard_control_post60m_at": {
+      "outage": "d4-cc2-adManualGc-on",
+      "covers": []
+    },
+    "d4-d3dep-productcatalogfailure-on-11-easy_ttd480m_at_off+10m": {
+      "outage": "d4-d3dep-productCatalogFailure-on",
+      "covers": [
+        "d4-d3dep-productCatalogFailure-on"
+      ]
+    },
+    "d4-d3dep-paymentfailure-10-univ00-universal_ttd480m_at_off+10m": {
+      "outage": "d4-d3dep-paymentFailure-10%",
+      "covers": [
+        "d4-cc2-adManualGc-on",
+        "d4-d3dep-paymentFailure-10%",
+        "d4-d3dep-paymentFailure-50%",
+        "d4-d3dep-paymentUnreachable-on",
+        "d4-d3dep-productCatalogFailure-on"
+      ]
+    },
+    "d4-d3dep-paymentfailure-50-02-hard_ttd480m_at_off+10m": {
+      "outage": "d4-d3dep-paymentFailure-50%",
+      "covers": [
+        "d4-d3dep-paymentFailure-10%",
+        "d4-d3dep-paymentFailure-50%",
+        "d4-d3dep-paymentUnreachable-on",
+        "d4-d3dep-productCatalogFailure-on"
+      ]
+    },
+    "d4-d3dep-paymentunreachable-on-04-easy_ttd480m_at_off+10m": {
+      "outage": "d4-d3dep-paymentUnreachable-on",
+      "covers": [
+        "d4-d3dep-paymentFailure-10%",
+        "d4-d3dep-paymentFailure-50%",
+        "d4-d3dep-paymentUnreachable-on",
+        "d4-d3dep-productCatalogFailure-on"
+      ]
+    },
+    "d5-ic2-loadgeneratorfloodhomepage-on-01-hard_control_pre60m_at": {
+      "outage": "d5-ic2-loadGeneratorFloodHomepage-on",
+      "covers": []
+    },
+    "d5-ic2-imageslowload-on-univ00-universal_ttd60m_at_off+10m": {
+      "outage": "d5-ic2-adFailure-on",
+      "covers": [
+        "d5-ic2-adFailure-on"
+      ]
+    },
+    "d5-ic2-imageslowload-on-03-easy_ttd480m_at_off+10m": {
+      "outage": "d5-ic2-imageSlowLoad-on",
+      "covers": [
+        "d5-ic2-imageSlowLoad-on"
+      ]
+    },
+    "d5-ic2-loadgeneratorfloodhomepage-on-01-hard_ttd480m_at_off+10m": {
+      "outage": "d5-d4dep-cartFailure-on",
+      "covers": [
+        "d5-d4dep-cartFailure-on"
+      ]
+    },
+    "d5-ic2-adfailure-on-02-hard_control_post60m_at": {
+      "outage": "d5-ic2-adFailure-on",
+      "covers": []
+    },
+    "d5-d4dep-paymentfailure-10-univ00-universal_ttd480m_at_off+10m": {
+      "outage": "d5-d4dep-paymentFailure-10%",
+      "covers": [
+        "d5-d4dep-cartFailure-on",
+        "d5-d4dep-paymentFailure-10%",
+        "d5-d4dep-paymentFailure-50%",
+        "d5-d4dep-paymentUnreachable-on",
+        "d5-ic2-adFailure-on"
+      ]
+    },
+    "d5-d4dep-paymentfailure-50-00-hard_ttd480m_at_off+10m": {
+      "outage": "d5-d4dep-paymentFailure-50%",
+      "covers": [
+        "d5-d4dep-cartFailure-on",
+        "d5-d4dep-paymentFailure-10%",
+        "d5-d4dep-paymentFailure-50%",
+        "d5-d4dep-paymentUnreachable-on"
+      ]
+    },
+    "d5-d4dep-paymentunreachable-on-03-easy_ttd480m_at_off+10m": {
+      "outage": "d5-d4dep-paymentUnreachable-on",
+      "covers": [
+        "d5-d4dep-paymentFailure-10%",
+        "d5-d4dep-paymentFailure-50%",
+        "d5-d4dep-paymentUnreachable-on"
+      ]
+    },
+    "d6-big-productcatalogfailure-on-05-easy_ttd60m_at_off+10m": {
+      "outage": "d6-big-productCatalogFailure-on",
+      "covers": [
+        "d6-big-productCatalogFailure-on"
+      ]
+    },
+    "d6-big-recommendationcachefailure-on-01-hard_ttd60m_at_off+10m": {
+      "outage": "d6-big-recommendationCacheFailure-on",
+      "covers": [
+        "d6-big-productCatalogFailure-on",
+        "d6-big-recommendationCacheFailure-on"
+      ]
+    },
+    "d6-big-cartfailure-on-05-easy_ttd60m_at_off+10m": {
+      "outage": "d6-big-cartFailure-on",
+      "covers": [
+        "d6-big-cartFailure-on"
+      ]
+    },
+    "d6-big-paymentfailure-10-univ00-universal_ttd60m_at_off+10m": {
+      "outage": "d6-big-paymentFailure-10%",
+      "covers": [
+        "d6-big-adManualGc-on",
+        "d6-big-cartFailure-on",
+        "d6-big-paymentFailure-10%",
+        "d6-big-paymentFailure-50%",
+        "d6-big-productCatalogFailure-on",
+        "d6-big-recommendationCacheFailure-on"
+      ]
+    },
+    "d6-big-paymentfailure-100-univ00-universal_ttd15m_at_off+10m": {
+      "outage": "d6-big-paymentFailure-100%",
+      "covers": [
+        "d6-big-adManualGc-on",
+        "d6-big-cartFailure-on",
+        "d6-big-paymentFailure-10%",
+        "d6-big-paymentFailure-100%",
+        "d6-big-paymentFailure-50%",
+        "d6-big-productCatalogFailure-on",
+        "d6-big-recommendationCacheFailure-on"
+      ]
+    },
+    "d6-big-admanualgc-on-univ00-universal_ttd480m_at_off+10m": {
+      "outage": "d6-big-adManualGc-on",
+      "covers": [
+        "d6-big-adManualGc-on",
+        "d6-big-cartFailure-on",
+        "d6-big-paymentFailure-10%",
+        "d6-big-paymentFailure-100%",
+        "d6-big-paymentFailure-50%",
+        "d6-big-productCatalogFailure-on",
+        "d6-big-recommendationCacheFailure-on"
+      ]
+    },
+    "d6-big-paymentfailure-50-01-hard_ttd480m_at_off+10m": {
+      "outage": "d6-big-paymentFailure-50%",
+      "covers": [
+        "d6-big-cartFailure-on",
+        "d6-big-paymentFailure-10%",
+        "d6-big-paymentFailure-100%",
+        "d6-big-paymentFailure-50%",
+        "d6-big-productCatalogFailure-on"
+      ]
+    }
+  }
+}
