@@ -722,6 +722,33 @@ NIGHTSHIFT_LEARNING=decision-trees NIGHTSHIFT_DATASETS=orcabench \
     node scripts/evals start --suite nightshift-investigations --profile dev-vault
   ```
 
+### Simulated feedback
+
+`NIGHTSHIFT_FEEDBACK` sets what a simulated on-call engineer does after each task of a learning
+ORCA run, for the learning curve's train phase:
+
+- `none` (the default, **F0**): nothing, as with most production investigations.
+- `followup` (**F1**): once the task's own learning has run, posts a follow-up into the
+  investigation, the way a person continues one (a start with the investigation's manual subject,
+  which adds a round instead of opening a new investigation). The message states the task's ground
+  truth from `orca_expected`: its root causes and start times, or that there was no incident, and
+  asks the agent to correct its conclusion if it differs. It names nothing from any other task.
+  The eval waits for that round and for the learning it starts, inside the task's cutoff, so the
+  reply reads only that cutoff's telemetry.
+
+Scores still grade the first round: the follow-up is recorded on the output as `feedback` (message,
+rounds after it, error), and the experiment records `feedback: followup`. A failed follow-up is
+logged, not fatal. It requires `NIGHTSHIFT_DATASETS=orcabench` and `NIGHTSHIFT_LEARNING`, and adds an
+investigation round and an optimize wait to each task's time limit.
+
+```bash
+NIGHTSHIFT_LEARNING=decision-trees NIGHTSHIFT_FEEDBACK=followup \
+  NIGHTSHIFT_KNOWLEDGE_SNAPSHOT_OUT=lc-v1-train-F1-r1 \
+  NIGHTSHIFT_DATASETS=orcabench NIGHTSHIFT_ORCA_RELEASE=public755 \
+  NIGHTSHIFT_ORCA_CASE_IDS_FILE=x-pack/solutions/observability/packages/kbn-evals-suite-nightshift-investigations/evals/investigation/orca_splits/lc-v1-train.json \
+  node scripts/evals start --suite nightshift-investigations --profile dev-vault
+```
+
 ## Connector probes
 
 `NIGHTSHIFT_DATASETS=connector-probe` asks the hidden **Nightshift Assistant** agent
@@ -1096,6 +1123,7 @@ Follow [`evals/connector_probe/`](evals/connector_probe) for a quick agent call,
 | `NIGHTSHIFT_DATASETS`            | Comma-separated dataset ids (whitespace trimmed), which can be combined, e.g. `trace-only,wiki-optimize`. `trace-only` selects the file-driven investigations; unset or `all` runs them too, and so does a stored `NIGHTSHIFT_DATASET_NAME` when selection is unset. Without sandbox credentials, unset, `all` and `trace-only` fail before any test runs, even when Scout is reused. `connector-probe` selects the [connector probes](#connector-probes), which unset and `all` never include; neither do the ids of the [Customer-0 stored datasets](#customer-0-stored-datasets). `wiki-optimize` selects the [Wiki optimizer replay](#wiki-optimizer-replay), which unset and `all` never include and which needs no sandbox credentials. `orcabench` selects the isolated ORCA dataset and cannot be combined with other ids; it requires an ORCA-configured Scout server. `reinforcement` selects the [reinforcement micro-eval](#reinforcement-micro-eval) and enables decision trees without turning Wiki on; it needs sandbox credentials, cannot be combined with other ids or with `NIGHTSHIFT_KNOWLEDGE`, and unset and `all` never include it. Unknown ids fail early. |
 | `NIGHTSHIFT_KNOWLEDGE`           | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) to turn on and restore before the first example. Unset turns them all off. See [knowledge switches](#knowledge-switches).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `NIGHTSHIFT_LEARNING`            | Comma-separated knowledge systems (`memory`, `wiki`, `decision-trees`) that learn while the examples run, one at a time, from empty indices unless `NIGHTSHIFT_KNOWLEDGE` restores some. Unset leaves learning as before. See [learning switch](#learning-switch). |
+| `NIGHTSHIFT_FEEDBACK`            | What a simulated human does after each task of a learning ORCA run: `none` (default) or `followup`. See [simulated feedback](#simulated-feedback). |
 | `NIGHTSHIFT_KNOWLEDGE_FILE`      | Snapshot file `NIGHTSHIFT_KNOWLEDGE` restores from instead of a source cluster. See [learning switch](#learning-switch). |
 | `NIGHTSHIFT_KNOWLEDGE_SNAPSHOT_OUT` | Name the run's knowledge (every system, eval space) is saved under after the last example: `data/nightshift-knowledge-snapshots/<name>.json`. See [learning switch](#learning-switch). |
 | `NIGHTSHIFT_ORCA_CASE_IDS_FILE`  | JSON file (`name`, `release`, `case_ids`), relative to the repository root, of the ORCA tasks to run, in order. Not with `NIGHTSHIFT_ORCA_SLICE`. See [public 755](#public-755). |

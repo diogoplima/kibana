@@ -283,3 +283,37 @@ describe('ORCA selection', () => {
     ).toThrow('own Scout server');
   });
 });
+
+describe('feedback selection', () => {
+  const orcaEnv = {
+    ...WITH_SANDBOX,
+    NIGHTSHIFT_CONNECTOR_SET: 'orcabench',
+    NIGHTSHIFT_DATASETS: 'orcabench',
+  };
+
+  it('allows a follow-up on a learning ORCA run, and none anywhere', () => {
+    expect(
+      resolveEvalSelection({
+        ...orcaEnv,
+        NIGHTSHIFT_LEARNING: 'decision-trees',
+        NIGHTSHIFT_FEEDBACK: 'followup',
+      })
+    ).toEqual({ ...NONE, runOrca: true });
+    expect(
+      resolveEvalSelection({ ...WITH_SANDBOX, NIGHTSHIFT_FEEDBACK: 'none' }).runInvestigations
+    ).toBe(true);
+  });
+
+  it('rejects a follow-up without learning or outside ORCA', () => {
+    expect(() => resolveEvalSelection({ ...orcaEnv, NIGHTSHIFT_FEEDBACK: 'followup' })).toThrow(
+      'NIGHTSHIFT_FEEDBACK=followup only matters while learning; set NIGHTSHIFT_LEARNING'
+    );
+    expect(() =>
+      resolveEvalSelection({
+        ...WITH_SANDBOX,
+        NIGHTSHIFT_LEARNING: 'decision-trees',
+        NIGHTSHIFT_FEEDBACK: 'followup',
+      })
+    ).toThrow("NIGHTSHIFT_FEEDBACK=followup needs ORCA's ground truth");
+  });
+});

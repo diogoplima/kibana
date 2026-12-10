@@ -18,6 +18,7 @@ import { extractAccessedDecisionTrees } from './decision_tree_evidence';
 import { extractFinalResponse, extractToolCallTrajectory } from './tool_call_trajectory';
 import { countSandboxEgressDenials, countToolCalls, extractUsage } from './usage';
 import type {
+  FollowUpOutcome,
   InvestigationExample,
   InvestigationReport,
   InvestigationTaskOutput,
@@ -397,4 +398,74 @@ export const runInvestigation = async (
     output.execution_error ??= error instanceof Error ? error.message : String(error);
   }
   return boundOutput(output);
+};
+
+/**
+ * Posts a follow-up into an ended investigation, the way a human continues one: a start with the
+ * investigation's own manual subject, which adds a round to it instead of opening a new one. Waits
+ * for that round to end. Never throws for the round itself: the outcome carries the error.
+ */
+export const runFollowUp = async (
+  fetch: HttpHandler,
+  {
+    investigationId,
+    roundsBefore,
+    message,
+    connector,
+    timeoutMs = INVESTIGATION_TIMEOUT_MS,
+    pollIntervalMs = POLL_INTERVAL_MS,
+  }: {
+    investigationId: string;
+    roundsBefore: number;
+    message: string;
+    connector: Pick<EvalConnector, 'id'>;
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }
+): Promise<FollowUpOutcome> => {
+  const outcome: FollowUpOutcome = { message };
+  const started = Date.now();
+  try {
+    const { investigation_id: continuedId } = await fetch<StartInvestigationResponse>(
+      '/internal/nightshift/investigations',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          subject: { type: 'manual', id: investigationId },
+          message,
+          connector_id: connector.id,
+        }),
+      }
+    );
+    if (continuedId !== investigationId) {
+      throw new Error(
+        `The follow-up opened investigation ${continuedId} instead of continuing ${investigationId}`
+      );
+    }
+    for (;;) {
+      const investigation = await readInvestigation(fetch, investigationId).catch((error) => {
+        if (isTransientReadError(error)) return undefined;
+        throw error;
+      });
+      const conversation = investigation?.in_progress
+        ? undefined
+        : await readConversation(fetch, investigationId).catch((error) => {
+            if (isTransientReadError(error)) return undefined;
+            throw error;
+          });
+      if (conversation && conversation.rounds.length > roundsBefore && isPersisted(conversation)) {
+        outcome.conversation_round_count = conversation.rounds.length;
+        const interruption = roundInterruptionError(conversation.rounds);
+        if (interruption) outcome.error = interruption;
+        return outcome;
+      }
+      if (Date.now() - started > timeoutMs) {
+        throw new Error(`The follow-up round had not ended after ${timeoutMs / 60_000} minutes`);
+      }
+      await setTimeout(pollIntervalMs);
+    }
+  } catch (error) {
+    outcome.error = errorMessage(error).slice(0, MAX_TEXT_LENGTH);
+    return outcome;
+  }
 };

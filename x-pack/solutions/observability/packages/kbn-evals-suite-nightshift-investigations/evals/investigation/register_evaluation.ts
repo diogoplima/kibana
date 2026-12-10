@@ -56,6 +56,7 @@ import {
 import { createOrcaCutoffGate } from './orca_cutoff_gate';
 import { createInOrderGate } from './orca_case_ids';
 import { waitForLearning } from './learning_wait';
+import { giveFollowUpFeedback, selectedFeedback } from './feedback';
 import { OPTIMIZE_WAIT_BUDGET_MS } from '../reinforcement/task';
 import { saveOrcaConnector } from './orca_connector';
 import {
@@ -193,6 +194,9 @@ export const registerInvestigationEvaluation = ({
         // With learning on, examples run one at a time, and each waits for its optimize run, so the
         // next one reads what it learned.
         const learning = selectedLearning().length > 0;
+        // F1 posts a follow-up after each task and waits for the learning it starts.
+        const feedback = selectedFeedback();
+        const followUps = feedback === 'followup';
         const concurrency = learning ? 1 : Math.min(orca ? 8 : 16, requestedConcurrency);
         // ORCA runs one cutoff at a time, so only investigations sharing a cutoff run together.
         const rounds = orca
@@ -212,6 +216,7 @@ export const registerInvestigationEvaluation = ({
             (INVESTIGATION_TIMEOUT_MS +
               (orca ? ORCA_SETTLE_MS : 0) +
               (learning ? OPTIMIZE_WAIT_BUDGET_MS : 0) +
+              (followUps ? INVESTIGATION_TIMEOUT_MS + OPTIMIZE_WAIT_BUDGET_MS : 0) +
               2 * 60_000) +
           // A report.md is written after its cutoff's turn, so only the last one adds to the run.
           (orca ? ORCA_REPORT_BUDGET_MS : 0) +
@@ -268,6 +273,7 @@ export const registerInvestigationEvaluation = ({
                   ...knowledgeMetadata,
                   concurrency,
                   ...(orca ? { telemetry_cutoffs: cutoffs.length } : {}),
+                  ...(followUps ? { feedback } : {}),
                 },
                 task,
               },
@@ -331,6 +337,10 @@ export const registerInvestigationEvaluation = ({
                           );
                         }
                         if (learning) await waitForLearning({ fetch, output, startedAtMs, log });
+                        // In the task's cutoff, so the agent's reply reads only that cutoff's data.
+                        if (followUps) {
+                          await giveFollowUpFeedback({ fetch, example, output, connector, log });
+                        }
                         return output;
                       })
                     // The report reads only what the investigation recorded, so the next cutoff
@@ -402,7 +412,18 @@ export const registerInvestigationEvaluation = ({
                   { headers: { 'elastic-api-version': '2023-10-31' } }
                 );
                 expect(conversation.rounds.length).toBeGreaterThan(0);
-                expect(conversation.rounds).toHaveLength(output.conversation_round_count ?? 0);
+                // A follow-up adds a round; one that failed may or may not have.
+                if (output.feedback && output.feedback.conversation_round_count === undefined) {
+                  expect(conversation.rounds.length).toBeGreaterThanOrEqual(
+                    output.conversation_round_count ?? 0
+                  );
+                } else {
+                  expect(conversation.rounds).toHaveLength(
+                    output.feedback?.conversation_round_count ??
+                      output.conversation_round_count ??
+                      0
+                  );
+                }
                 if (orca && hasOrcaTelemetryQuery(conversation.rounds)) {
                   casesWithOrcaTelemetry.push(output.case_id);
                 }
