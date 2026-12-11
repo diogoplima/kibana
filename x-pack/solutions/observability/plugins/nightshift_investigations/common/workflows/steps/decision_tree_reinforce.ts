@@ -29,6 +29,12 @@ export const decisionTreeReinforceStepInputSchema = lazySchema(() =>
       .describe(
         "The causal check's verdict from nightshift.decisionTreePrepare. Only a confirmed cause reinforces or promotes a tree; absent means unconfirmed."
       ),
+    refuted: z
+      .boolean()
+      .optional()
+      .describe(
+        'From nightshift.decisionTreePrepare: the follow-up withdrew or replaced the confirmed cause. Only then may the turn penalize a path and demote a tree; absent means not refuted.'
+      ),
     connector_id: z
       .string()
       .max(MAX_KEYWORD_LENGTH)

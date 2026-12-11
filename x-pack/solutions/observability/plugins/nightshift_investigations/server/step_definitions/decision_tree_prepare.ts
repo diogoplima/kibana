@@ -28,7 +28,7 @@ import {
   createInvestigationBackgroundTelemetry,
   createOptimizeModel,
 } from '../lib/create_optimize_model';
-import { resolveRound, withToolResults } from '../investigation_round';
+import { resolveRound, withToolResults, type RootCauseChange } from '../investigation_round';
 import type {
   CausalCheckErrorCode,
   CausalCheckOutcome,
@@ -79,6 +79,10 @@ const classifyCausalCheckError = (error: unknown, parentAborted: boolean): Causa
   }
   return 'inference_error';
 };
+
+/** A follow-up that withdrew or replaced the confirmed cause shows the earlier conclusion was wrong. */
+const isRefutingOutcome = (outcome: RootCauseChange | undefined): boolean =>
+  outcome === 'withdrawn' || outcome === 'changed';
 
 const outcomeFromVerdict = (verdict: CausalCheckResult): CausalCheckOutcome => {
   if (verdict.causalConfirmed) {
@@ -170,6 +174,7 @@ export const decisionTreePrepareStepDefinition = ({
       const roundResolution = isFollowUp
         ? resolveRound({ rounds, attachments: conversation?.attachments }, { roundId })
         : undefined;
+      const refuted = isRefutingOutcome(roundResolution?.outcome);
       const roundToolCalls = withToolResults(
         (toolCalls ?? []) as InvestigationToolCall[],
         toolResults ?? []
@@ -352,6 +357,7 @@ export const decisionTreePrepareStepDefinition = ({
             spaceId,
             toolCalls: roundToolCalls,
             checkCausal,
+            refuted,
           });
           if (res.skipped) {
             span?.setAttribute('nightshift.skipped', true);
@@ -406,6 +412,7 @@ export const decisionTreePrepareStepDefinition = ({
           tree_count: turn.treeCount,
           turn_kind: turn.turnKind,
           causal_confirmed: turn.verdict?.causalConfirmed === true,
+          refuted,
           skipped: false,
           ...(turn.openedTreeIds.length > 0 ? { opened_ids: turn.openedTreeIds } : {}),
           ...(turn.verdict

@@ -14,6 +14,7 @@ import reinforcementSystemText from './reinforcement_system.text';
 import scriptFollowupExtendText from './script_followup_extend.text';
 import scriptInitialCreateText from './script_initial_create.text';
 import scriptInitialMergeText from './script_initial_merge.text';
+import scriptRefuteText from './script_refute.text';
 import scriptReinforceText from './script_reinforce.text';
 import { DECISION_TREE_DIRECTORY } from './symptom';
 
@@ -38,6 +39,7 @@ export interface DecisionTreeTurnScripts {
   initialCreate: string;
   followupExtend: string;
   reinforce: string;
+  refute: string;
 }
 
 /**
@@ -121,7 +123,7 @@ ${DECISION_TREE_MERGE_DISCIPLINE}
 ${DECISION_TREE_FORMAT_GUIDE}`;
 };
 
-/** Interpolates the four per-turn scripts with the registered tool ids. */
+/** Interpolates the per-turn scripts with the registered tool ids. */
 export const buildTurnScripts = (tools: DecisionTreePromptTools): DecisionTreeTurnScripts => {
   const vars = toolVars(tools);
   return {
@@ -129,28 +131,35 @@ export const buildTurnScripts = (tools: DecisionTreePromptTools): DecisionTreeTu
     initialCreate: fillTemplate(scriptInitialCreateText, vars).trimEnd(),
     followupExtend: fillTemplate(scriptFollowupExtendText, vars).trimEnd(),
     reinforce: fillTemplate(scriptReinforceText, vars).trimEnd(),
+    refute: fillTemplate(scriptRefuteText, vars).trimEnd(),
   };
 };
 
 /**
  * Picks the turn script for this round. An initial investigation either seeds a brand new tree
- * or merges into whichever trees were hydrated; a later turn either reinforces a confirmed root
- * cause or extends the tree without claiming causality.
+ * or merges into whichever trees were hydrated; a later turn corrects a refuted conclusion,
+ * reinforces a confirmed root cause, or extends the tree without claiming causality.
  */
 export const selectTurnScript = ({
   turnKind,
   causalConfirmed,
+  refuted = false,
   hasExistingTrees,
   tools,
 }: {
   turnKind: DecisionTreeTurnKind;
   causalConfirmed: boolean;
+  /** The follow-up withdrew or replaced the earlier confirmed cause; takes precedence over a confirmed cause. */
+  refuted?: boolean;
   hasExistingTrees: boolean;
   tools: DecisionTreePromptTools;
 }): string => {
   const scripts = buildTurnScripts(tools);
   if (turnKind === 'initial_investigation') {
     return hasExistingTrees ? scripts.initialMerge : scripts.initialCreate;
+  }
+  if (refuted) {
+    return scripts.refute;
   }
   return causalConfirmed ? scripts.reinforce : scripts.followupExtend;
 };

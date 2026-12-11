@@ -25,6 +25,7 @@ export const buildReinforcementPrompt = ({
   connectorNames,
   turnKind,
   causalConfirmed = false,
+  refuted = false,
 }: {
   trees: DecisionTreeSummary[];
   learnings: LearningRecord[];
@@ -32,10 +33,13 @@ export const buildReinforcementPrompt = ({
   turnKind: DecisionTreeTurnKind;
   /** A follow-up whose causal check confirmed the cause reinforces the causal path; any other extends. */
   causalConfirmed?: boolean;
+  /** A follow-up that withdrew or replaced the earlier confirmed cause corrects the ✅ path instead. */
+  refuted?: boolean;
 }): string => {
   const script = selectTurnScript({
     turnKind,
     causalConfirmed,
+    refuted,
     // Callers pass only the trees this investigation used, never every tree in the index.
     hasExistingTrees: trees.length > 0,
     tools: DECISION_TREE_PROMPT_TOOLS,

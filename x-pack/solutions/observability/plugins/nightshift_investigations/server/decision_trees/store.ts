@@ -143,6 +143,8 @@ export type DecisionTreeCommitContent =
 export type DecisionTreeCommitInput = DecisionTreeCommitContent & {
   treeId: string;
   reinforced: boolean;
+  /** The turn refuted the tree's earlier conclusion: demotes it to tentative, overriding `reinforced`. */
+  refuted?: boolean;
   author: string;
   summary: string;
   /** Learnings recorded during this turn; merged single-slot into the head. */
@@ -171,13 +173,14 @@ export interface DecisionTreeStore {
   listTreeIdsForInvestigation: (investigationId: string) => Promise<string[]>;
   /**
    * Rewrites only the head's counts, without a new version. Returns `undefined` when the tree
-   * does not exist. `reinforced` promotes the tree to established, as a reinforced commit does.
-   * `conversationId` is recorded as the head's `counts_conversation_id`.
+   * does not exist. `reinforced` promotes the tree to established and `refuted` demotes it to
+   * tentative, as a commit does. `conversationId` is recorded as the head's `counts_conversation_id`.
    */
   updateCounts: (input: {
     treeId: string;
     update: (current: StoredTreeCounts) => DecisionTreeCounts;
     reinforced?: boolean;
+    refuted?: boolean;
     conversationId?: string;
   }) => Promise<DecisionTreeDetail | undefined>;
   listVersions: (treeId: string) => Promise<DecisionTreeVersionSummary[]>;
@@ -253,6 +256,21 @@ const toCount = (value: number | string | undefined, fallback = 0): number => {
 
 const toStatus = (value: string | undefined): DecisionTreeStatus =>
   value === 'established' || value === 'archived' || value === 'tentative' ? value : 'tentative';
+
+/**
+ * A human-confirmed root cause promotes a tree to established; a refuted conclusion sends it back
+ * to tentative, to be re-earned, and wins over a promotion in the same write. An archived tree is
+ * never revived by a demotion; an ordinary turn leaves the status where it was.
+ */
+const nextStatus = (
+  current: DecisionTreeStatus,
+  { reinforced, refuted }: { reinforced: boolean; refuted: boolean }
+): DecisionTreeStatus => {
+  if (refuted) {
+    return current === 'archived' ? current : 'tentative';
+  }
+  return reinforced ? 'established' : current;
+};
 
 const toBool = (value: boolean | string | undefined): boolean => value === true || value === 'true';
 
@@ -512,6 +530,7 @@ export const createDecisionTreeStore = ({
       const {
         treeId,
         reinforced,
+        refuted = false,
         author,
         summary,
         learnings,
@@ -539,11 +558,10 @@ export const createDecisionTreeStore = ({
           fullTreeId
         );
         const nextVersion = toCount(existing?.source.attributes?.version) + 1;
-        // A human-confirmed root cause is what promotes a tree from tentative to established; an
-        // ordinary turn leaves the status where it was.
-        const status: DecisionTreeStatus = reinforced
-          ? 'established'
-          : toStatus(existing?.source.attributes?.status);
+        const status = nextStatus(toStatus(existing?.source.attributes?.status), {
+          reinforced,
+          refuted,
+        });
         const title = existing?.source.title ?? titleFromSymptom(symptom);
         const counts = updateCounts(existing ? storedTreeCounts(existing.source) : undefined);
         const now = new Date().toISOString();
@@ -598,7 +616,13 @@ export const createDecisionTreeStore = ({
       logger.debug(`Wrote pending version ${pending.treeId} v${pending.version}`);
     },
 
-    updateCounts: async ({ treeId, update, reinforced = false, conversationId }) => {
+    updateCounts: async ({
+      treeId,
+      update,
+      reinforced = false,
+      refuted = false,
+      conversationId,
+    }) => {
       const symptom = symptomSlugFromTreeId(treeId);
       return retryOnConflict(async () => {
         const existing = await getHead(symptom);
@@ -611,7 +635,11 @@ export const createDecisionTreeStore = ({
           ...source,
           attributes: {
             ...source.attributes,
-            ...(reinforced ? { status: 'established' } : {}),
+            ...(reinforced || refuted
+              ? {
+                  status: nextStatus(toStatus(source.attributes?.status), { reinforced, refuted }),
+                }
+              : {}),
             ...(conversationId ? { counts_conversation_id: conversationId } : {}),
           },
           counts: update(storedTreeCounts(source)),

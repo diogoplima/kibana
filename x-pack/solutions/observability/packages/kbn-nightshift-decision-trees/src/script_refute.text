@@ -1,0 +1,4 @@
+Task: correct the decision tree, because this follow-up refuted the earlier conclusion: the path marked ✅ last round led to a wrong conclusion.
+Remove the ✅ marks from the edges of the part that was wrong; keep its nodes, and keep ✅ on edges the new evidence still supports.
+Add the branch the new evidence supports, reusing existing node IDs where the steps overlap. Do not mark it ✅: the new conclusion has not been verified yet.
+When done, call {{submit_tool}} with the edited decision-tree files. In the traversal for the corrected tree, set refuted_path to the node-id walk over the wrong part (each of its edges must no longer carry ✅), and leave causal_path empty.

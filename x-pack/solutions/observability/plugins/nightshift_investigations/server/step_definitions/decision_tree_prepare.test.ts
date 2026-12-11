@@ -208,11 +208,60 @@ describe('decisionTreePrepareStepDefinition', () => {
           tree_count: 1,
           turn_kind: 'feedback_reinforcement',
           causal_confirmed: false,
+          refuted: false,
           skipped: false,
           opened_ids: ['symptom:checkout-latency'],
         },
       });
     });
+
+    // Gap 1: a follow-up that withdrew or replaced the confirmed cause refuted the earlier
+    // conclusion; the turn script and the submit tool's penalty both key off this flag.
+    it.each([
+      {
+        change: 'withdrawn',
+        after: [{ candidate: 'Pool exhausted', status: 'dismissed' }],
+        refuted: true,
+      },
+      {
+        change: 'changed',
+        after: [
+          { candidate: 'Pool exhausted', status: 'dismissed' },
+          { candidate: 'Slow query', status: 'confirmed' },
+        ],
+        refuted: true,
+      },
+      {
+        change: 'unchanged',
+        after: [{ candidate: 'Pool exhausted', status: 'confirmed' }],
+        refuted: false,
+      },
+    ])(
+      'reports refuted=$refuted when the follow-up left the cause $change',
+      async ({ after, refuted }) => {
+        conversationsGet.mockResolvedValue({
+          rounds: [
+            { id: 'round-1', started_at: '2026-11-02T10:00:00.000Z', steps: [] },
+            { id: 'round-2', started_at: '2026-11-02T10:10:00.000Z', steps: [] },
+          ],
+          attachments: [
+            {
+              type: HYPOTHESES_ATTACHMENT_TYPE,
+              versions: [
+                {
+                  created_at: '2026-11-02T10:05:00.000Z',
+                  data: { hypotheses: [{ candidate: 'Pool exhausted', status: 'confirmed' }] },
+                },
+                { created_at: '2026-11-02T10:12:00.000Z', data: { hypotheses: after } },
+              ],
+            },
+          ],
+        });
+
+        await expect(run(investigatorRound)).resolves.toMatchObject({ output: { refuted } });
+        expect(preparedWith()).toMatchObject({ refuted });
+      }
+    );
 
     it('is skipped when the investigation has no tree to build on', async () => {
       conversationsGet.mockResolvedValue({ rounds: [savedRound('round-1')] });

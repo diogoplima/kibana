@@ -121,6 +121,7 @@ export const prepareReinforcementTurn = async ({
   signal,
   toolCalls = [],
   checkCausal,
+  refuted = false,
 }: {
   turnKind: DecisionTreeTurnKind;
   investigationId: string;
@@ -139,6 +140,8 @@ export const prepareReinforcementTurn = async ({
    * reinforces nothing costs no model call. Without it, a follow-up extends and claims no cause.
    */
   checkCausal?: () => Promise<CausalCheckResult>;
+  /** The follow-up withdrew or replaced the earlier confirmed cause, so the turn corrects the tree. */
+  refuted?: boolean;
 }): Promise<
   | {
       skipped: false;
@@ -181,6 +184,7 @@ export const prepareReinforcementTurn = async ({
     connectorNames,
     turnKind,
     causalConfirmed: verdict?.causalConfirmed ?? false,
+    refuted: isFollowUp && refuted,
   });
   return {
     skipped: false,

@@ -109,6 +109,7 @@ interface Traversal {
   tree_id: string;
   visited_path: PathStep[];
   causal_path: PathStep[];
+  refuted_path?: PathStep[];
 }
 
 const runSubmit = async ({
@@ -118,6 +119,7 @@ const runSubmit = async ({
   edited = true,
   traversals = [],
   causeConfirmed = true,
+  refuted = false,
 }: {
   store: jest.Mocked<DecisionTreeStore>;
   markdown: string;
@@ -132,6 +134,8 @@ const runSubmit = async ({
   traversals?: Traversal[];
   /** Whether the turn's causal check confirmed a cause; the tests of other rules assume it did. */
   causeConfirmed?: boolean;
+  /** Whether the server saw this turn refute the earlier conclusion. */
+  refuted?: boolean;
 }) => {
   const { session, getSandboxStart } = createSandboxStart(markdown);
   const tool = createSubmitOptimizerResultTool({
@@ -139,6 +143,7 @@ const runSubmit = async ({
     getStore: () => store,
     getSpaceId: () => 'default',
     isCauseConfirmed: () => causeConfirmed,
+    isRefuted: () => refuted,
     logger: loggerMock.create(),
   });
 
@@ -1219,6 +1224,94 @@ describe('nightshift_submit_optimizer_result counts', () => {
       expect(store.updateCounts).not.toHaveBeenCalled();
       expect(store.commit).not.toHaveBeenCalled();
       expect(JSON.stringify(result)).toContain('this turn has no confirmed cause');
+    });
+  });
+
+  // Gap 1: a refuted conclusion penalizes the path that led to it and demotes the tree, but only
+  // when the server saw the refutation.
+  describe('a refuted path', () => {
+    // The earlier causal path S1 → E1 → D1 → E2 → X1, with ✅ removed from the wrong part.
+    const CORRECTED_TREE = FULL_TREE.replace(
+      'S1([Checkout latency]) -->',
+      'S1([Checkout latency]) -->|✅|'
+    ).replace('E1 --> D1', 'E1 -->|✅| D1');
+    const WRONG_PART: PathStep[] = ['D1', 'E2', 'X1'];
+    const reinforcedStore = () => {
+      const previous = stored(CAUSAL_TREE);
+      previous.status = 'established';
+      previous.counts = countsForTree(parseMermaidDecisionTree(CAUSAL_TREE, TREE_ID), {
+        nodes: [{ node_id: 'X1', visit_count: 2, reinforced_count: 2 }],
+        edges: [],
+      });
+      return { previous, store: createStore(previous) };
+    };
+    const reinforcedCountOf = (counts: ReturnType<typeof committedCounts>, nodeId: string) =>
+      counts.nodes.find((node) => node.node_id === nodeId)?.reinforced_count;
+
+    it('penalizes it and demotes the tree on a turn the server saw refuted', async () => {
+      const { previous, store } = reinforcedStore();
+
+      const { result } = await runSubmit({
+        store,
+        markdown: markdownFor(CORRECTED_TREE),
+        traversals: [traversal({ refuted_path: WRONG_PART })],
+        causeConfirmed: false,
+        refuted: true,
+      });
+
+      expect(store.commit).toHaveBeenCalledWith(
+        expect.objectContaining({ reinforced: false, refuted: true })
+      );
+      expect(reinforcedCountOf(committedCounts(store, previous), 'X1')).toBe(1);
+      expect(JSON.stringify(result)).toContain('tree demoted to tentative');
+    });
+
+    it('ignores it on a turn the server did not see refuted', async () => {
+      const { previous, store } = reinforcedStore();
+
+      const { result } = await runSubmit({
+        store,
+        markdown: markdownFor(CORRECTED_TREE),
+        traversals: [traversal({ refuted_path: WRONG_PART })],
+        causeConfirmed: false,
+      });
+
+      expect(store.commit).toHaveBeenCalledWith(expect.objectContaining({ refuted: false }));
+      expect(reinforcedCountOf(committedCounts(store, previous), 'X1')).toBe(2);
+      expect(JSON.stringify(result)).toContain('refuted path ignored');
+    });
+
+    it('rejects a refuted path whose edges still carry ✅', async () => {
+      const { store } = reinforcedStore();
+
+      const { result } = await runSubmit({
+        store,
+        markdown: markdownFor(CAUSAL_TREE),
+        traversals: [traversal({ refuted_path: WRONG_PART })],
+        causeConfirmed: false,
+        refuted: true,
+      });
+
+      expect('results' in result && result.results[0].type).toBe(ToolResultType.error);
+      expect(JSON.stringify(result)).toMatch(/Remove ✅ from every refuted_path edge/);
+      expect(store.commit).not.toHaveBeenCalled();
+    });
+
+    it('demotes a tree it only traversed', async () => {
+      const store = createStore(stored(CORRECTED_TREE));
+
+      await runSubmit({
+        store,
+        markdown: '',
+        edited: false,
+        traversals: [traversal({ visited_path: [], refuted_path: WRONG_PART })],
+        causeConfirmed: false,
+        refuted: true,
+      });
+
+      expect(store.updateCounts).toHaveBeenCalledWith(
+        expect.objectContaining({ reinforced: false, refuted: true })
+      );
     });
   });
 

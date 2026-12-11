@@ -412,23 +412,22 @@ describe('decisionTreeReinforceStepDefinition', () => {
   });
 
   // Gap 9: the submit tool reinforces only when the causal check confirmed a cause.
+  // Gap 1: it penalizes and demotes only when the prepare step saw the turn refute the cause.
   it.each([
-    [true, true],
-    [false, false],
-    [undefined, false],
-  ])(
-    'hands the submit tool causal_confirmed=%s as a confirmed cause: %s',
-    async (causalConfirmed, expected) => {
-      const registerSession = jest.spyOn(reinforcementSessionRegistry, 'registerSession');
+    [{ causal_confirmed: true }, { causeConfirmed: true, refuted: false }],
+    [
+      { causal_confirmed: false, refuted: true },
+      { causeConfirmed: false, refuted: true },
+    ],
+    [{}, { causeConfirmed: false, refuted: false }],
+  ])('hands the submit tool %j as the session verdict %j', async (verdict, expected) => {
+    const registerSession = jest.spyOn(reinforcementSessionRegistry, 'registerSession');
 
-      await run({ turn_kind: 'feedback_reinforcement', causal_confirmed: causalConfirmed });
+    await run({ turn_kind: 'feedback_reinforcement', ...verdict });
 
-      expect(registerSession).toHaveBeenCalledWith(expect.any(String), expect.anything(), {
-        causeConfirmed: expected,
-      });
-      registerSession.mockRestore();
-    }
-  );
+    expect(registerSession).toHaveBeenCalledWith(expect.any(String), expect.anything(), expected);
+    registerSession.mockRestore();
+  });
 
   // Liquid renders an absent workflow input as an empty string.
   it('treats empty connector and round ids as unset', async () => {

@@ -46,6 +46,7 @@ interface HeadOverrides {
   counts?: DecisionTreeCounts;
   content?: string;
   metadata?: string[];
+  status?: string;
 }
 
 const headSource = (overrides: HeadOverrides = {}) => ({
@@ -58,7 +59,7 @@ const headSource = (overrides: HeadOverrides = {}) => ({
     tree_id: 'symptom:checkout-high-latency',
     symptom: 'checkout-high-latency',
     version: overrides.version ?? 1,
-    status: 'tentative',
+    status: overrides.status ?? 'tentative',
     node_count: 5,
     edge_count: 4,
   },
@@ -205,6 +206,34 @@ describe('commit', () => {
     expect(detail.status).toBe('established');
     expect(esClient.index.mock.calls[1][0].id).toBe('default:dtree_checkout-high-latency_v3');
   });
+
+  // Gap 1: a refuted conclusion sends the tree back to tentative, to be re-earned.
+  it.each([
+    { status: 'established', reinforced: false, expected: 'tentative' },
+    { status: 'established', reinforced: true, expected: 'tentative' },
+    { status: 'archived', reinforced: false, expected: 'archived' },
+  ])(
+    'demotes a refuted $status tree to $expected (reinforced: $reinforced)',
+    async ({ status, reinforced, expected }) => {
+      const esClient = createEsClient();
+      esClient.get.mockResolvedValue(storedHead({ status }));
+
+      const detail = await createStore(esClient).commit({
+        treeId: 'symptom:checkout-high-latency',
+        markdown: MARKDOWN,
+        tree: TREE,
+        reinforced,
+        refuted: true,
+        author: 'jdoe',
+        summary: 'Refuted.',
+        learnings: [],
+        evidenceGathererMetadata: [],
+        updateCounts: zeroCounts,
+      });
+
+      expect(detail.status).toBe(expected);
+    }
+  );
 
   it('merges learnings single-slot into the head', async () => {
     const esClient = createEsClient();
@@ -726,6 +755,19 @@ describe('counts', () => {
       });
 
       expect(detail?.status).toBe('established');
+    });
+
+    it('demotes the tree to tentative when the update is refuted', async () => {
+      const esClient = createEsClient();
+      esClient.get.mockResolvedValue(storedHead({ status: 'established' }));
+
+      const detail = await createStore(esClient).updateCounts({
+        treeId: 'symptom:checkout-high-latency',
+        update: ({ counts }) => counts,
+        refuted: true,
+      });
+
+      expect(detail?.status).toBe('tentative');
     });
 
     it('retries against the latest counts after a conflict', async () => {

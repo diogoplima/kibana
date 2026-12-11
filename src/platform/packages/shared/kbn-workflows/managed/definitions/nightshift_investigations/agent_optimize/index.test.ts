@@ -230,6 +230,7 @@ describe('nightshift agent optimize workflow', () => {
       message: '{{ steps.prepare_turn.output.message }}',
       turn_kind: '{{ steps.prepare_turn.output.turn_kind }}',
       causal_confirmed: '${{ steps.prepare_turn.output.causal_confirmed }}',
+      refuted: '${{ steps.prepare_turn.output.refuted }}',
       connector_id: '{{ steps.resolve_model.output.connector_id }}',
       tool_calls: '${{ inputs.tool_calls }}',
       tool_results: '${{ inputs.tool_results }}',

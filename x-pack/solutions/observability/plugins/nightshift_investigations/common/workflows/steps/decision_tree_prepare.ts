@@ -73,6 +73,12 @@ export const decisionTreePrepareStepOutputSchema = lazySchema(() =>
       .describe(
         "True only when this follow-up's causal check confirmed a cause. The only signal that may reinforce or promote a tree."
       ),
+    refuted: z
+      .boolean()
+      .optional()
+      .describe(
+        'True only when this follow-up withdrew or replaced the confirmed root cause. The only signal that may penalize or demote a tree.'
+      ),
     skipped: z.boolean().describe('True when this round is not eligible for reinforcement.'),
     causal_check: z
       .object({

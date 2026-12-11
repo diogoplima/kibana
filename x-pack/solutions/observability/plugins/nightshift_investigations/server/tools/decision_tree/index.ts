@@ -60,6 +60,8 @@ export interface ReinforcementSessionState {
   provenance?: WriteProvenance;
   /** The turn's causal check confirmed a cause, which alone lets it reinforce or promote a tree. */
   causeConfirmed?: boolean;
+  /** The turn withdrew or replaced the confirmed cause, which alone lets it penalize or demote a tree. */
+  refuted?: boolean;
   learnings: LearningRecord[];
   appliedWrites: AppliedWriteRecord[];
 }
@@ -85,12 +87,16 @@ class ReinforcementSessionRegistry {
   registerSession(
     scopedConversationId: string,
     provenance: WriteProvenance,
-    { causeConfirmed = false }: { causeConfirmed?: boolean } = {}
+    {
+      causeConfirmed = false,
+      refuted = false,
+    }: { causeConfirmed?: boolean; refuted?: boolean } = {}
   ): void {
     const state = this.getOrCreate(scopedConversationId);
     state.registered = true;
     state.provenance = provenance;
     state.causeConfirmed = causeConfirmed;
+    state.refuted = refuted;
   }
 
   getProvenance(scopedConversationId: string): WriteProvenance | undefined {
@@ -99,6 +105,10 @@ class ReinforcementSessionRegistry {
 
   isCauseConfirmed(scopedConversationId: string): boolean {
     return this.sessions.get(scopedConversationId)?.causeConfirmed === true;
+  }
+
+  isRefuted(scopedConversationId: string): boolean {
+    return this.sessions.get(scopedConversationId)?.refuted === true;
   }
 
   recordLearning(scopedConversationId: string, record: LearningRecord): void {
@@ -171,6 +181,8 @@ export const createDecisionTreeTools = ({
     reinforcementSessionRegistry.recordAppliedWrite(conversationId, write);
   const isCauseConfirmed = (conversationId: string): boolean =>
     reinforcementSessionRegistry.isCauseConfirmed(conversationId);
+  const isRefuted = (conversationId: string): boolean =>
+    reinforcementSessionRegistry.isRefuted(conversationId);
 
   return [
     createRecordSystemLearningTool({
@@ -209,6 +221,7 @@ export const createDecisionTreeTools = ({
       drainLearnings,
       getProvenance,
       isCauseConfirmed,
+      isRefuted,
       onAppliedWrite,
       logger,
     }),

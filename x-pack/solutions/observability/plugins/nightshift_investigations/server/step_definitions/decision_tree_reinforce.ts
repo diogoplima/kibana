@@ -104,6 +104,7 @@ export const decisionTreeReinforceStepDefinition = ({
         message,
         turn_kind: turnKind,
         causal_confirmed: causalConfirmed,
+        refuted,
         connector_id: connectorId,
         tool_calls: toolCalls,
         tool_results: toolResults,
@@ -192,7 +193,7 @@ export const decisionTreeReinforceStepDefinition = ({
           roundId: resolvedRoundId,
           workflowExecutionId: executionId,
         },
-        { causeConfirmed: causalConfirmed === true }
+        { causeConfirmed: causalConfirmed === true, refuted: refuted === true }
       );
 
       // Matches Deductive: an initial investigation only edits files; learnings need a follow-up.

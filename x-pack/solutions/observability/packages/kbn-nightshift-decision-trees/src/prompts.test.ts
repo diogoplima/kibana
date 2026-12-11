@@ -71,6 +71,18 @@ describe('selectTurnScript', () => {
     ).toBe(scripts.followupExtend);
   });
 
+  it('corrects the tree when a follow-up refuted the earlier conclusion, even with a confirmed cause', () => {
+    expect(
+      selectTurnScript({
+        turnKind: 'feedback_reinforcement',
+        causalConfirmed: true,
+        refuted: true,
+        hasExistingTrees: true,
+        tools: TOOLS,
+      })
+    ).toBe(scripts.refute);
+  });
+
   it('ignores hydrated trees once past the initial investigation', () => {
     expect(
       selectTurnScript({

@@ -26,6 +26,7 @@ import {
   isSymptomTreeId,
   parseMermaidDecisionTree,
   parseStoredDecisionTree,
+  penalizePath,
   recordVisit,
   reinforcePath,
   resolveEdgeRefs,
@@ -144,6 +145,11 @@ const traversalSchema = lazySchema(() =>
       .describe(
         'Only when the root cause was verified: the same node-id walk from the symptom to the confirmed end. Each edge on it must carry ✅. Leave empty otherwise.'
       ),
+    refuted_path: pathSchema
+      .optional()
+      .describe(
+        'Only when the turn says the earlier conclusion was refuted: the node-id walk over the part of the tree that led to the wrong conclusion. Remove ✅ from each of its edges. Leave empty otherwise.'
+      ),
   })
 );
 
@@ -184,6 +190,8 @@ interface SubmissionOutcome {
   countedVisit?: boolean;
   /** A reinforcement this conversation had not counted yet was written on this attempt. */
   countedReinforcement?: boolean;
+  /** A penalty this conversation had not counted yet was written on this attempt. */
+  countedPenalty?: boolean;
   /** Learnings written to the head on this attempt, even when the version write then failed. */
   persistedLearnings?: LearningRecord[];
   /** The version document still owed by a commit whose head was saved. */
@@ -210,6 +218,7 @@ const toWriteAction = ({
 interface TraversalCounting {
   visit: boolean;
   reinforce: boolean;
+  penalize: boolean;
 }
 
 /** What a conversation already wrote, kept until a submit fully succeeds. */
@@ -222,6 +231,8 @@ interface RetryState {
   visits: Set<string>;
   /** Tree slugs whose causal-path reinforcement was counted. */
   reinforcements: Set<string>;
+  /** Tree slugs whose refuted-path penalty was counted. */
+  penalties: Set<string>;
   /** {@link learningRetryKey} of the learning last written to a head, by {@link learningSlotKey}. */
   persistedLearnings: Map<string, string>;
   /** Version documents owed by heads that were saved, by tree slug. */
@@ -241,6 +252,7 @@ const freshRetryState = (): RetryState => ({
   edits: new Set(),
   visits: new Set(),
   reinforcements: new Set(),
+  penalties: new Set(),
   persistedLearnings: new Map(),
   pendingVersions: new Map(),
   created: new Set(),
@@ -299,6 +311,7 @@ export const createSubmitOptimizerResultTool = ({
   getTelemetry,
   getProvenance,
   isCauseConfirmed,
+  isRefuted,
   onAppliedWrite,
   logger,
 }: {
@@ -319,6 +332,11 @@ export const createSubmitOptimizerResultTool = ({
    * edge reinforce counts or promote a tree to established; without it they count as visits.
    */
   isCauseConfirmed?: (conversationId: string) => boolean;
+  /**
+   * Whether the server saw this turn refute the earlier conclusion. Only then may a refuted path
+   * penalize counts and demote a tree to tentative; otherwise it is ignored.
+   */
+  isRefuted?: (conversationId: string) => boolean;
   onAppliedWrite?: (conversationId: string, write: AppliedWriteRecord) => void;
   logger: Logger;
 }): BuiltinToolDefinition<typeof submitSchema> => {
@@ -393,6 +411,19 @@ export const createSubmitOptimizerResultTool = ({
       const author = getUsername?.(context.request) || 'system';
       const provenance = getProvenance?.(conversationId);
       const causeConfirmed = isCauseConfirmed?.(conversationId) === true;
+      const refuted = isRefuted?.(conversationId) === true;
+      // The prompt alone never penalizes: a refuted path on a turn the server did not see refuted
+      // is ignored, and the result says so.
+      const ignoredRefutedTrees = refuted
+        ? []
+        : params.traversals
+            .filter((traversal) => refutedPathOf(traversal).length > 0)
+            .map((traversal) => traversal.tree_id);
+      if (ignoredRefutedTrees.length > 0) {
+        logger.warn(
+          `Ignored refuted_path for ${ignoredRefutedTrees.join(', ')}: this turn did not refute the earlier conclusion`
+        );
+      }
       // `rawConversationId` is the throwaway reinforcement conversation; the provenance carries the
       // investigator's ids, which are the ones the event must join back to.
       const telemetry = getTelemetry?.(provenance?.conversationId, provenance?.roundId);
@@ -439,13 +470,14 @@ export const createSubmitOptimizerResultTool = ({
         state.created.has(symptomSlugFromTreeId(treeId));
       const countingFor = (traversal?: Traversal): TraversalCounting => {
         if (!traversal) {
-          return { visit: false, reinforce: false };
+          return { visit: false, reinforce: false, penalize: false };
         }
         const slug = symptomSlugFromTreeId(traversal.tree_id);
         return {
           visit: traversal.visited_path.length > 0 && !state.visits.has(slug),
           reinforce:
             causeConfirmed && traversal.causal_path.length > 0 && !state.reinforcements.has(slug),
+          penalize: refuted && refutedPathOf(traversal).length > 0 && !state.penalties.has(slug),
         };
       };
 
@@ -462,6 +494,9 @@ export const createSubmitOptimizerResultTool = ({
         }
         if (outcome.countedReinforcement) {
           state.reinforcements.add(slug);
+        }
+        if (outcome.countedPenalty) {
+          state.penalties.add(slug);
         }
         for (const learning of outcome.persistedLearnings ?? []) {
           const key = learningRetryKey(learning);
@@ -536,7 +571,7 @@ export const createSubmitOptimizerResultTool = ({
                   existing.evidence_gatherer_metadata
                 )
               ) {
-                if (!traversal || (!counting.visit && !counting.reinforce)) {
+                if (!traversal || (!counting.visit && !counting.reinforce && !counting.penalize)) {
                   return {
                     tree_id: submission.tree_id,
                     file_path: submission.file_path,
@@ -549,6 +584,7 @@ export const createSubmitOptimizerResultTool = ({
                   counting,
                   createdThisTurn: createdThisTurn(submission.tree_id),
                   causeConfirmed,
+                  refuted,
                   store,
                   author,
                   summary: params.summary,
@@ -567,6 +603,7 @@ export const createSubmitOptimizerResultTool = ({
                 counting,
                 createdThisTurn: createdThisTurn(submission.tree_id),
                 causeConfirmed,
+                refuted,
                 session,
                 store,
                 author,
@@ -583,6 +620,7 @@ export const createSubmitOptimizerResultTool = ({
               counting,
               createdThisTurn: createdThisTurn(submission.tree_id),
               causeConfirmed,
+              refuted,
               session,
               store,
               author,
@@ -605,6 +643,7 @@ export const createSubmitOptimizerResultTool = ({
                 counting: countingFor(traversal),
                 createdThisTurn: createdThisTurn(traversal.tree_id),
                 causeConfirmed,
+                refuted,
                 store,
                 author,
                 summary: params.summary,
@@ -773,6 +812,9 @@ export const createSubmitOptimizerResultTool = ({
 
 type Traversal = z.infer<typeof traversalSchema>;
 
+const refutedPathOf = (traversal: Traversal): Traversal['visited_path'] =>
+  traversal.refuted_path ?? [];
+
 /** Consecutive node ids are the edges. One id names nothing, so it is rejected before any write. */
 const edgesOf = (steps: Traversal['visited_path'], treeId: string) => {
   if (steps.length === 1) {
@@ -786,24 +828,31 @@ const edgesOf = (steps: Traversal['visited_path'], treeId: string) => {
 
 /**
  * Records the parts of a traversal `counting` allows on `counts`: a visit along `visited_path`,
- * then reinforcement along `causal_path`. Both paths are validated either way.
+ * reinforcement along `causal_path`, then a penalty along `refuted_path`. The visited and causal
+ * paths are validated either way; the refuted path only when it is penalized.
  */
 const applyTraversal = (
   tree: DecisionTreeView,
   counts: DecisionTreeCounts,
-  { visited_path: visitedPath, causal_path: causalPath, tree_id: treeId }: Traversal,
+  traversal: Traversal,
   now: string,
   counting: TraversalCounting
 ): DecisionTreeCounts => {
+  const { visited_path: visitedPath, causal_path: causalPath, tree_id: treeId } = traversal;
   const visitedEdges = edgesOf(visitedPath, treeId);
   const causalEdges = edgesOf(causalPath, treeId);
+  const refutedEdges = counting.penalize ? edgesOf(refutedPathOf(traversal), treeId) : [];
   const visited =
     counting.visit && visitedEdges.length > 0
       ? recordVisit({ tree, counts, path: visitedEdges, now })
       : counts;
-  return counting.reinforce && causalEdges.length > 0
-    ? reinforcePath({ tree, counts: visited, path: causalEdges, now })
-    : visited;
+  const reinforced =
+    counting.reinforce && causalEdges.length > 0
+      ? reinforcePath({ tree, counts: visited, path: causalEdges, now })
+      : visited;
+  return refutedEdges.length > 0
+    ? penalizePath({ tree, counts: reinforced, path: refutedEdges, now })
+    : reinforced;
 };
 
 /** The causal path must be the ✅ path in the file, so the tree and its counts tell one story. */
@@ -818,6 +867,29 @@ const assertCausalPathMarked = (tree: DecisionTreeView, traversal: Traversal) =>
         .map((edge) => `${edge.source_node_id} --> ${edge.target_node_id}`)
         .join(', ')}`
     );
+  }
+};
+
+/** The refuted path is the part whose ✅ marks were removed, so the file stops claiming it. */
+const assertRefutedPathUnmarked = (tree: DecisionTreeView, traversal: Traversal) => {
+  const marked = resolveEdgeRefs(tree, edgesOf(refutedPathOf(traversal), traversal.tree_id)).filter(
+    (edge) => edge.is_taken
+  );
+  if (marked.length > 0) {
+    throw new DecisionTreeValidationError(
+      tree.tree_id,
+      `Remove ✅ from every refuted_path edge in ${tree.tree_id}; still marked: ${marked
+        .map((edge) => `${edge.source_node_id} --> ${edge.target_node_id}`)
+        .join(', ')}`
+    );
+  }
+};
+
+/** Checks the marks a traversal's paths claim against the tree they are applied to. */
+const assertTraversalMarks = (tree: DecisionTreeView, traversal: Traversal, refuted: boolean) => {
+  assertCausalPathMarked(tree, traversal);
+  if (refuted) {
+    assertRefutedPathUnmarked(tree, traversal);
   }
 };
 
@@ -912,6 +984,7 @@ const persistSubmission = async ({
   counting,
   createdThisTurn,
   causeConfirmed,
+  refuted,
   session,
   store,
   author,
@@ -929,6 +1002,8 @@ const persistSubmission = async ({
   createdThisTurn: boolean;
   /** The turn's causal check confirmed a cause; nothing else reinforces or promotes. */
   causeConfirmed: boolean;
+  /** The server saw this turn refute the earlier conclusion; nothing else penalizes or demotes. */
+  refuted: boolean;
   session: AuditedSandboxSession;
   store: DecisionTreeStore;
   author: string;
@@ -1007,7 +1082,7 @@ const persistSubmission = async ({
     );
   }
   if (traversal) {
-    assertCausalPathMarked(newTree, traversal);
+    assertTraversalMarks(newTree, traversal, refuted);
   }
   const updateCounts = countsUpdateFor({ nextTree: newTree, merges, traversal, counting, now });
   // Dry run against what was read, so bad paths or merges are reported before anything is written.
@@ -1017,7 +1092,14 @@ const persistSubmission = async ({
   // path outright; without one, fall back to the old signal until the turn prompts ask for
   // traversals: a taken edge an existing tree did not have. Only an existing tree is promoted; a
   // tree created this turn, on this or an earlier attempt, starts tentative either way.
+  // A refuted path demotes the tree to tentative and wins over a promotion in the same turn.
+  const demoted =
+    refuted &&
+    existing !== undefined &&
+    traversal !== undefined &&
+    refutedPathOf(traversal).length > 0;
   const reinforced =
+    !demoted &&
     causeConfirmed &&
     existing !== undefined &&
     !createdThisTurn &&
@@ -1030,10 +1112,11 @@ const persistSubmission = async ({
     createdTree: existing === undefined,
     countedVisit: counting.visit,
     countedReinforcement: counting.reinforce,
+    countedPenalty: counting.penalize,
     persistedLearnings: learnings,
     detail: [
       `${newTree.nodes.length} nodes, ${newTree.edges.length} edges`,
-      ...traversalDetail(traversal, causeConfirmed),
+      ...traversalDetail(traversal, { causeConfirmed, refuted }),
       ...(reinforced && !traversal ? ['causal path marked'] : []),
     ].join(', '),
   };
@@ -1044,8 +1127,7 @@ const persistSubmission = async ({
       action: existing ? (reinforced ? 'reinforce' : 'update') : 'create',
       version: head?.version ?? (existing ? existing.version + 1 : 1),
       ...(existing ? { before_status: existing.status, before_content: existing.markdown } : {}),
-      after_status:
-        head?.status ?? (reinforced ? 'established' : (existing?.status ?? 'tentative')),
+      after_status: head?.status ?? fallbackStatus(existing?.status, { reinforced, demoted }),
       after_content: afterContent,
     });
   try {
@@ -1054,6 +1136,7 @@ const persistSubmission = async ({
       markdown,
       tree: newTree,
       reinforced,
+      refuted: demoted,
       author,
       summary,
       learnings,
@@ -1075,14 +1158,39 @@ const persistSubmission = async ({
 const UNCONFIRMED_CAUSAL_PATH_DETAIL =
   'causal path not reinforced: this turn has no confirmed cause';
 
-const traversalDetail = (traversal: Traversal | undefined, causeConfirmed: boolean): string[] => [
+/** Why a refuted path did not penalize: the server saw no refutation this turn. */
+const UNREFUTED_REFUTED_PATH_DETAIL =
+  'refuted path ignored: this turn did not refute the earlier conclusion';
+
+const traversalDetail = (
+  traversal: Traversal | undefined,
+  { causeConfirmed, refuted }: { causeConfirmed: boolean; refuted: boolean }
+): string[] => [
   ...(traversal && traversal.visited_path.length > 1
     ? [`${traversal.visited_path.length - 1} edges visited`]
     : []),
   ...(traversal?.causal_path.length
     ? [causeConfirmed ? 'causal path reinforced' : UNCONFIRMED_CAUSAL_PATH_DETAIL]
     : []),
+  ...(traversal && refutedPathOf(traversal).length > 0
+    ? [
+        refuted
+          ? 'refuted path penalized, tree demoted to tentative'
+          : UNREFUTED_REFUTED_PATH_DETAIL,
+      ]
+    : []),
 ];
+
+/** The status an applied write reports when the store returned no head, mirroring the store's rule. */
+const fallbackStatus = (
+  current: DecisionTreeDetail['status'] | undefined,
+  { reinforced, demoted }: { reinforced: boolean; demoted: boolean }
+): DecisionTreeDetail['status'] => {
+  if (demoted) {
+    return current === 'archived' ? current : 'tentative';
+  }
+  return reinforced ? 'established' : (current ?? 'tentative');
+};
 
 /** Records a traversal of a tree the agent did not edit: counts only, plus any learnings. */
 const persistTraversal = async ({
@@ -1090,6 +1198,7 @@ const persistTraversal = async ({
   counting,
   createdThisTurn,
   causeConfirmed,
+  refuted,
   store,
   author,
   summary,
@@ -1104,6 +1213,8 @@ const persistTraversal = async ({
   createdThisTurn: boolean;
   /** The turn's causal check confirmed a cause; nothing else reinforces or promotes. */
   causeConfirmed: boolean;
+  /** The server saw this turn refute the earlier conclusion; nothing else penalizes or demotes. */
+  refuted: boolean;
   store: DecisionTreeStore;
   author: string;
   summary: string;
@@ -1113,15 +1224,18 @@ const persistTraversal = async ({
   onAppliedWrite?: (write: AppliedWriteRecord) => void;
 }): Promise<SubmissionOutcome> => {
   const { tree_id: treeId } = traversal;
-  if (!counting.visit && !counting.reinforce) {
+  if (!counting.visit && !counting.reinforce && !counting.penalize) {
+    const ignored = [
+      ...(!causeConfirmed && traversal.causal_path.length > 0
+        ? [UNCONFIRMED_CAUSAL_PATH_DETAIL]
+        : []),
+      ...(!refuted && refutedPathOf(traversal).length > 0 ? [UNREFUTED_REFUTED_PATH_DETAIL] : []),
+    ];
     return {
       tree_id: treeId,
       file_path: '',
       status: 'persisted',
-      detail:
-        !causeConfirmed && traversal.causal_path.length > 0
-          ? UNCONFIRMED_CAUSAL_PATH_DETAIL
-          : 'traversal already recorded this turn',
+      detail: ignored.length > 0 ? ignored.join(', ') : 'traversal already recorded this turn',
     };
   }
   const existing = await store.get(treeId);
@@ -1135,9 +1249,12 @@ const persistTraversal = async ({
   // Dry run against what was read, so a bad path is reported before anything is written. The
   // writes check again against the head they re-read, which may have changed since.
   const stored = storedCountsOf(existing);
-  assertCausalPathMarked(stored.tree, traversal);
+  assertTraversalMarks(stored.tree, traversal, refuted);
   applyTraversal(stored.tree, stored.counts, traversal, now, counting);
-  const reinforced = causeConfirmed && !createdThisTurn && traversal.causal_path.length > 0;
+  // A refuted path demotes the tree to tentative and wins over a promotion in the same turn.
+  const demoted = refuted && refutedPathOf(traversal).length > 0;
+  const reinforced =
+    !demoted && causeConfirmed && !createdThisTurn && traversal.causal_path.length > 0;
 
   const outcome: SubmissionOutcome = {
     tree_id: treeId,
@@ -1145,8 +1262,12 @@ const persistTraversal = async ({
     status: 'persisted',
     countedVisit: counting.visit,
     countedReinforcement: counting.reinforce,
+    countedPenalty: counting.penalize,
     persistedLearnings: learnings,
-    detail: ['no structural edits', ...traversalDetail(traversal, causeConfirmed)].join(', '),
+    detail: [
+      'no structural edits',
+      ...traversalDetail(traversal, { causeConfirmed, refuted }),
+    ].join(', '),
   };
   const recordApplied = (head: DecisionTreeDetail | undefined, fallbackVersion: number) =>
     onAppliedWrite?.({
@@ -1155,7 +1276,7 @@ const persistTraversal = async ({
       action: reinforced ? 'reinforce' : 'update',
       version: head?.version ?? fallbackVersion,
       before_status: existing.status,
-      after_status: head?.status ?? (reinforced ? 'established' : existing.status),
+      after_status: head?.status ?? fallbackStatus(existing.status, { reinforced, demoted }),
       before_content: existing.markdown,
       after_content: head?.markdown ?? existing.markdown,
     });
@@ -1166,6 +1287,7 @@ const persistTraversal = async ({
         treeId,
         keepHeadContent: true,
         reinforced,
+        refuted: demoted,
         author,
         summary,
         learnings,
@@ -1173,7 +1295,7 @@ const persistTraversal = async ({
           if (!previous) {
             throw new Error(`${treeId} no longer exists`);
           }
-          assertCausalPathMarked(previous.tree, traversal);
+          assertTraversalMarks(previous.tree, traversal, refuted);
           return applyTraversal(previous.tree, previous.counts, traversal, now, counting);
         },
         ...provenanceFieldsOf(provenance),
@@ -1183,9 +1305,10 @@ const persistTraversal = async ({
       const updated = await store.updateCounts({
         treeId,
         reinforced,
+        refuted: demoted,
         ...(provenance?.conversationId ? { conversationId: provenance.conversationId } : {}),
         update: ({ tree, counts }) => {
-          assertCausalPathMarked(tree, traversal);
+          assertTraversalMarks(tree, traversal, refuted);
           return applyTraversal(tree, counts, traversal, now, counting);
         },
       });

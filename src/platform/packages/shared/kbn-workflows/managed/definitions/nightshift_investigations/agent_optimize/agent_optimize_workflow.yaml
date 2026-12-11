@@ -219,6 +219,9 @@ steps:
       # ${{ }} keeps the boolean. False on initial rounds and failed checks: no confirmed cause,
       # so the turn may extend trees but not reinforce or promote them.
       causal_confirmed: '${{ steps.prepare_turn.output.causal_confirmed }}'
+      # Same: false unless the follow-up withdrew or replaced the confirmed cause, the only signal
+      # that may penalize a path or demote a tree.
+      refuted: '${{ steps.prepare_turn.output.refuted }}'
       connector_id: '{{ steps.resolve_model.output.connector_id }}'
       tool_calls: '${{ inputs.tool_calls }}'
       tool_results: '${{ inputs.tool_results }}'
