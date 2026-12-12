@@ -431,6 +431,23 @@ export const createSubmitOptimizerResultTool = ({
       // actually written rather than what each attempt tried.
       const writeActions: DecisionTreeWriteAction[] = [];
       const recordWrite = (write: AppliedWriteRecord): void => {
+        const {
+          store: writeStore,
+          item_id: itemId,
+          version,
+          before_status: before,
+          after_status: after,
+        } = write;
+        if (
+          writeStore === 'decision_tree' &&
+          before !== undefined &&
+          after !== undefined &&
+          before !== after
+        ) {
+          logger.info(
+            `Decision tree ${itemId} v${version} went from ${before} to ${after} (conversation ${conversationId})`
+          );
+        }
         const action = toWriteAction(write);
         if (action) {
           writeActions.push(action);
@@ -496,6 +513,7 @@ export const createSubmitOptimizerResultTool = ({
           state.reinforcements.add(slug);
         }
         if (outcome.countedPenalty) {
+          logger.info(`Penalized the refuted path of ${treeId} (conversation ${conversationId})`);
           state.penalties.add(slug);
         }
         for (const learning of outcome.persistedLearnings ?? []) {
