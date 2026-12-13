@@ -104,7 +104,8 @@ const createInvestigationConfig = (
         // The suite judges investigations offline; online evals would run its judges again on every one.
         '--feature_flags.overrides.nightshift.onlineEvals.paused=true',
         ...knowledgeArgs(),
-        '--xpack.nightshift_investigations.findings_recorder.enabled=false',
+        // Follow-ups need the recorder to tell whether they changed the conclusion; without it, refuted trees are never demoted.
+        '--xpack.nightshift_investigations.findings_recorder.enabled=true',
         `--config=${sandboxKibanaConfig}`,
         ...(connectorsConfig ? [`--config=${connectorsConfig}`] : []),
         '--uiSettings.overrides.workflows:ui:enabled=true',
